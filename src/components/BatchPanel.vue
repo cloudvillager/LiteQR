@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -16,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-vue-next'
 import { expandSequencePattern, parseBatchText } from '@/core/sequence'
+import { loadWorkspaceState, saveWorkspaceState } from '@/core/workspaceStorage'
 import type { ExportFormat } from '@/core/exporter'
 import type { BatchItem } from '@/types/template'
 
@@ -42,10 +43,19 @@ const emit = defineEmits<{
   (e: 'start-batch-verify'): void
 }>()
 
-const inputTab = ref<'sequence' | 'text' | 'file'>('sequence')
-const sequencePattern = ref('A-{01..03}-{01..05}')
-const rawText = ref('A-01-01\nA-01-02\nA-01-03\nA-01-04\nA-01-05')
+const savedBatchUi = loadWorkspaceState()
+const inputTab = ref<'sequence' | 'text' | 'file'>(savedBatchUi.batchInputTab || 'sequence')
+const sequencePattern = ref(savedBatchUi.sequencePattern ?? 'A-{01..03}-{01..05}')
+const rawText = ref(savedBatchUi.rawBatchText ?? 'A-01-01\nA-01-02\nA-01-03\nA-01-04\nA-01-05')
 const fileInputRef = ref<HTMLInputElement | null>(null)
+
+watch([inputTab, sequencePattern, rawText], ([tab, pattern, text]) => {
+  saveWorkspaceState({
+    batchInputTab: tab,
+    sequencePattern: pattern,
+    rawBatchText: text,
+  })
+})
 
 const sequencePreview = computed(() => expandSequencePattern(sequencePattern.value))
 

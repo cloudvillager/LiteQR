@@ -23,6 +23,7 @@ import {
   type ExportFormat,
 } from '@/core/exporter'
 import { expandSequencePattern } from '@/core/sequence'
+import { loadWorkspaceState, saveWorkspaceState } from '@/core/workspaceStorage'
 import type { BatchItem, LabelTemplate, VerifyResult } from '@/types/template'
 
 // Auth gate state (Mode A: full-site gate when Cloudflare Worker API is active)
@@ -67,10 +68,19 @@ const {
   },
 })
 
+// Restore last workspace UI state across page refreshes
+const savedWorkspace = loadWorkspaceState()
+
 // Mode & Sidebar tabs
-const mode = ref<'single' | 'batch'>('single')
-const batchLeftTab = ref<'batch' | 'templates'>('batch')
-const leftSidebarWidth = ref(288)
+const mode = ref<'single' | 'batch'>(savedWorkspace.mode === 'batch' ? 'batch' : 'single')
+const batchLeftTab = ref<'batch' | 'templates'>(
+  savedWorkspace.batchLeftTab === 'templates' ? 'templates' : 'batch',
+)
+const leftSidebarWidth = ref(
+  typeof savedWorkspace.leftSidebarWidth === 'number'
+    ? Math.min(560, Math.max(240, savedWorkspace.leftSidebarWidth))
+    : 288,
+)
 const isResizingSidebar = ref(false)
 
 function startSidebarResize(event: MouseEvent) {
@@ -95,15 +105,23 @@ function startSidebarResize(event: MouseEvent) {
 }
 
 // Single mode state
-const singleCode = ref('A-01-05')
-const useSeparateLabel = ref(false)
-const singleDisplayText = ref('')
+const singleCode = ref(savedWorkspace.singleCode ?? 'A-01-05')
+const useSeparateLabel = ref(savedWorkspace.useSeparateLabel ?? false)
+const singleDisplayText = ref(savedWorkspace.singleDisplayText ?? '')
 
-// Batch mode state (pre-populated with a clean example sequence matching A-01-05 style)
-const initialBatch = expandSequencePattern('A-01-{01..05}').items
+// Batch mode state (restore last list if present, otherwise pre-populate with sample)
+const initialBatch = Array.isArray(savedWorkspace.batchItems)
+  ? savedWorkspace.batchItems
+  : expandSequencePattern('A-01-{01..05}').items
 const batchItems = ref<BatchItem[]>(initialBatch)
-const selectedBatchId = ref<string | null>(initialBatch[0]?.id ?? null)
-const batchExportFormat = ref<ExportFormat>('png')
+const selectedBatchId = ref<string | null>(
+  savedWorkspace.selectedBatchId && initialBatch.some((i) => i.id === savedWorkspace.selectedBatchId)
+    ? savedWorkspace.selectedBatchId
+    : (initialBatch[0]?.id ?? null),
+)
+const batchExportFormat = ref<ExportFormat>(
+  savedWorkspace.batchExportFormat === 'jpg' ? 'jpg' : 'png',
+)
 const isExportingZip = ref(false)
 const exportProgress = ref({ completed: 0, total: 0 })
 let exportAbortController: AbortController | null = null
@@ -113,7 +131,7 @@ const isBatchVerifying = ref(false)
 const batchVerifyProgress = ref({ completed: 0, total: 0 })
 
 // Single / active item live verification
-const autoVerify = ref(true)
+const autoVerify = ref(savedWorkspace.autoVerify ?? true)
 const isVerifying = ref(false)
 const verifyResult = ref<VerifyResult | null>(null)
 let verifyTimer: ReturnType<typeof setTimeout> | null = null
@@ -165,6 +183,37 @@ const effectiveDisplayText = computed(() => {
 
 const renderResult = computed(() =>
   renderLabelSvg(effectiveCode.value, effectiveDisplayText.value, currentConfig.value),
+)
+
+// Persist workspace UI state so refreshing restores the exact previous screen
+watch(
+  [
+    mode,
+    batchLeftTab,
+    leftSidebarWidth,
+    singleCode,
+    useSeparateLabel,
+    singleDisplayText,
+    batchItems,
+    selectedBatchId,
+    batchExportFormat,
+    autoVerify,
+  ],
+  () => {
+    saveWorkspaceState({
+      mode: mode.value,
+      batchLeftTab: batchLeftTab.value,
+      leftSidebarWidth: leftSidebarWidth.value,
+      singleCode: singleCode.value,
+      useSeparateLabel: useSeparateLabel.value,
+      singleDisplayText: singleDisplayText.value,
+      batchItems: batchItems.value,
+      selectedBatchId: selectedBatchId.value,
+      batchExportFormat: batchExportFormat.value,
+      autoVerify: autoVerify.value,
+    })
+  },
+  { deep: true },
 )
 
 // Switch left tab naturally when switching top-level mode

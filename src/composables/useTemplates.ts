@@ -6,6 +6,38 @@ import type { LabelStyleConfig, LabelTemplate, TemplateExportPayload } from '@/t
 const STORAGE_KEY_TEMPLATES = 'liteqr.customTemplates.v1'
 const STORAGE_KEY_DEFAULT_ID = 'liteqr.defaultTemplateId.v1'
 const STORAGE_KEY_HIDDEN_BUILTINS = 'liteqr.hiddenBuiltins.v1'
+const STORAGE_KEY_EDITOR_DRAFT = 'liteqr.editorDraft.v1'
+
+interface EditorDraft {
+  activeTemplateId: string
+  config: LabelStyleConfig
+}
+
+function loadEditorDraft(): EditorDraft | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_EDITOR_DRAFT)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<EditorDraft>
+    if (!parsed || typeof parsed.activeTemplateId !== 'string' || !parsed.config) return null
+    return {
+      activeTemplateId: parsed.activeTemplateId,
+      config: createBaseConfig(parsed.config),
+    }
+  } catch {
+    return null
+  }
+}
+
+function saveEditorDraft(activeTemplateId: string, config: LabelStyleConfig): void {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY_EDITOR_DRAFT,
+      JSON.stringify({ activeTemplateId, config }),
+    )
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export type SyncStatus = 'idle' | 'loading' | 'syncing' | 'synced' | 'error'
 
@@ -93,8 +125,21 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
     )
   })
 
-  const activeTemplateId = ref<string>(resolvedDefaultTemplate.value.id)
-  const currentConfig = ref<LabelStyleConfig>(deepCloneConfig(resolvedDefaultTemplate.value.config))
+  const initialDraft = loadEditorDraft()
+  const hasRestoredDraft = Boolean(initialDraft)
+
+  const activeTemplateId = ref<string>(
+    initialDraft && allTemplates.value.some((t) => t.id === initialDraft.activeTemplateId)
+      ? initialDraft.activeTemplateId
+      : initialDraft
+        ? initialDraft.activeTemplateId
+        : resolvedDefaultTemplate.value.id,
+  )
+  const currentConfig = ref<LabelStyleConfig>(
+    initialDraft
+      ? deepCloneConfig(initialDraft.config)
+      : deepCloneConfig(resolvedDefaultTemplate.value.config),
+  )
 
   const activeTemplate = computed<LabelTemplate | undefined>(() =>
     allTemplates.value.find((t) => t.id === activeTemplateId.value),
@@ -176,6 +221,14 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
     { deep: true },
   )
 
+  watch(
+    [activeTemplateId, currentConfig],
+    ([id, cfg]) => {
+      saveEditorDraft(id, cfg)
+    },
+    { deep: true },
+  )
+
   async function enableCloudSync(): Promise<{ migratedLocal: number }> {
     cloudSyncEnabled.value = true
     syncStatus.value = 'loading'
@@ -203,12 +256,19 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
         ...BUILTIN_TEMPLATES.filter((t) => !hiddenBuiltinIds.value.includes(t.id)),
         ...cloudList,
       ]
-      const nextDefault =
-        available.find((t) => t.id === defaultTemplateId.value) ||
-        available[0] ||
-        BUILTIN_TEMPLATES[0]
-      activeTemplateId.value = nextDefault.id
-      currentConfig.value = deepCloneConfig(nextDefault.config)
+
+      // If this browser already restored an editor session from before refresh, keep the user's
+      // current template & tweaked config; only switch to cloud default on a fresh browser/device
+      // or if the previously active template no longer exists.
+      const draftStillMatchesTemplate = available.some((t) => t.id === activeTemplateId.value)
+      if (!hasRestoredDraft || (!draftStillMatchesTemplate && activeTemplateId.value !== '')) {
+        const nextDefault =
+          available.find((t) => t.id === defaultTemplateId.value) ||
+          available[0] ||
+          BUILTIN_TEMPLATES[0]
+        activeTemplateId.value = nextDefault.id
+        currentConfig.value = deepCloneConfig(nextDefault.config)
+      }
       await nextTick()
       suppressNextCloudPush = false
 

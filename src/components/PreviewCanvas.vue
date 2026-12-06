@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   AlertTriangle,
   Check,
@@ -17,6 +17,7 @@ import {
   ZoomOut,
 } from 'lucide-vue-next'
 import { renderLabelSvg } from '@/core/svgRenderer'
+import { loadWorkspaceState, saveWorkspaceState } from '@/core/workspaceStorage'
 import type { BatchItem, LabelStyleConfig, RenderResult, VerifyResult } from '@/types/template'
 
 const props = defineProps<{
@@ -42,9 +43,22 @@ const emit = defineEmits<{
   (e: 'select-batch-item', id: string): void
 }>()
 
-const zoom = ref(1)
-const showCheckerboard = ref(true)
-const batchViewMode = ref<'detail' | 'grid'>('detail')
+const savedPreviewUi = loadWorkspaceState()
+const zoom = ref(
+  typeof savedPreviewUi.previewZoom === 'number' && savedPreviewUi.previewZoom >= 0.4 && savedPreviewUi.previewZoom <= 2.5
+    ? savedPreviewUi.previewZoom
+    : 1,
+)
+const showCheckerboard = ref(savedPreviewUi.showCheckerboard ?? true)
+const batchViewMode = ref<'detail' | 'grid'>(savedPreviewUi.batchViewMode || 'detail')
+
+watch([zoom, showCheckerboard, batchViewMode], ([z, checker, viewMode]) => {
+  saveWorkspaceState({
+    previewZoom: z,
+    showCheckerboard: checker,
+    batchViewMode: viewMode,
+  })
+})
 
 const scaledExportWidth = computed(() => Math.round(props.renderResult.width * props.config.exportScale))
 const scaledExportHeight = computed(() => Math.round(props.renderResult.height * props.config.exportScale))
