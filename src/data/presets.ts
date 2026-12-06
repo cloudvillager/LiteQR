@@ -66,6 +66,15 @@ export function createBaseConfig(overrides: Partial<LabelStyleConfig> = {}): Lab
     fontWeight: 700,
     letterSpacing: 1,
 
+    subtitleEnabled: false,
+    subtitleDefaultText: '',
+    subtitlePosition: 'below',
+    subtitleGap: 10,
+    subtitleFontSize: 28,
+    subtitleFontWeight: 500,
+    subtitleColor: '#475569',
+    subtitleLetterSpacing: 0.5,
+
     canvasPaddingX: 16,
     canvasPaddingY: 14,
     fixedCanvasEnabled: false,

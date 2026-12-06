@@ -10,6 +10,8 @@ export type TextAlign = 'start' | 'center' | 'end'
 
 export type FontWeight = 400 | 500 | 600 | 700 | 800
 
+export type SubtitlePosition = 'below' | 'above'
+
 export interface LabelStyleConfig {
   codeType: CodeType
 
@@ -48,6 +50,16 @@ export interface LabelStyleConfig {
   fontWeight: FontWeight
   letterSpacing: number
 
+  // Subtitle / second line settings
+  subtitleEnabled: boolean
+  subtitleDefaultText: string
+  subtitlePosition: SubtitlePosition
+  subtitleGap: number
+  subtitleFontSize: number
+  subtitleFontWeight: FontWeight
+  subtitleColor: string
+  subtitleLetterSpacing: number
+
   // Canvas padding & optional fixed dimensions
   canvasPaddingX: number
   canvasPaddingY: number
@@ -75,6 +87,7 @@ export interface BatchItem {
   id: string
   code: string
   label: string // if empty, falls back to code
+  subtitle?: string // if empty, falls back to config.subtitleDefaultText
   verifyStatus?: 'idle' | 'checking' | 'pass' | 'mismatch' | 'fail'
   verifiedText?: string
   verifyError?: string

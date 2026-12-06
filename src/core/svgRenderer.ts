@@ -210,6 +210,7 @@ export function renderLabelSvg(
   codeValue: string,
   displayText: string,
   config: LabelStyleConfig,
+  subtitleText = '',
 ): RenderResult {
   const cleanCode = codeValue.trim()
   if (!cleanCode) {
@@ -242,10 +243,17 @@ export function renderLabelSvg(
   const codeBoxWidth = codeGraphic.width + frameInset * 2
   const codeBoxHeight = codeGraphic.height + frameInset * 2
 
-  // Text measurement
+  // Main text & optional subtitle measurement
   const finalText = displayText.trim()
-  const showText = config.textPosition !== 'none' && finalText.length > 0
-  const textBox = showText
+  const finalSubtitle = config.subtitleEnabled
+    ? (subtitleText.trim() || config.subtitleDefaultText.trim())
+    : ''
+
+  const hasMainText = config.textPosition !== 'none' && finalText.length > 0
+  const hasSubtitle = config.textPosition !== 'none' && finalSubtitle.length > 0
+  const showText = hasMainText || hasSubtitle
+
+  const mainBox = hasMainText
     ? measureTextVisualBox(
         finalText,
         config.fontSize,
@@ -254,6 +262,22 @@ export function renderLabelSvg(
         config.letterSpacing,
       )
     : { width: 0, height: 0, ascent: 0, descent: 0 }
+
+  const subBox = hasSubtitle
+    ? measureTextVisualBox(
+        finalSubtitle,
+        config.subtitleFontSize,
+        config.subtitleFontWeight,
+        config.fontFamily,
+        config.subtitleLetterSpacing,
+      )
+    : { width: 0, height: 0, ascent: 0, descent: 0 }
+
+  const lineGap = hasMainText && hasSubtitle ? Math.max(0, config.subtitleGap) : 0
+  const textBox = {
+    width: Math.max(mainBox.width, subBox.width),
+    height: mainBox.height + lineGap + subBox.height,
+  }
 
   // Compute content group bounding box before outer canvas padding
   const isHorizontal = config.textPosition === 'left' || config.textPosition === 'right'
@@ -281,7 +305,7 @@ export function renderLabelSvg(
         codeBoxX = textBox.width + gap
       }
 
-      // Vertical alignment for left/right text relative to codeBox
+      // Vertical alignment for left/right text block relative to codeBox
       if (config.textAlign === 'start') {
         textAreaY = codeBoxY
       } else if (config.textAlign === 'end') {
@@ -303,7 +327,7 @@ export function renderLabelSvg(
         codeBoxY = textBox.height + gap
       }
 
-      // Horizontal alignment for top/bottom text
+      // Horizontal alignment for top/bottom text block
       if (config.textAlign === 'start') {
         textAreaX = 0
       } else if (config.textAlign === 'end') {
@@ -349,18 +373,53 @@ export function renderLabelSvg(
     frameSvg = `<rect x="${rectX.toFixed(2)}" y="${rectY.toFixed(2)}" width="${rectW.toFixed(2)}" height="${rectH.toFixed(2)}" rx="${rx.toFixed(2)}" ry="${rx.toFixed(2)}" fill="none" stroke="${escapeXml(config.frameColor)}" stroke-width="${config.frameWidth}"/>`
   }
 
-  // Text element using optical visual center baseline calculation
+  // Text elements (main line + optional subtitle) using optical visual center baselines
   let textSvg = ''
   if (showText) {
-    const finalTextX = originX + textAreaX + config.textOffsetX
-    const finalTextCenterY = originY + textAreaY + textBox.height / 2 + config.textOffsetY
-    // Optical vertical center: baseline = centerY + (ascent - descent) / 2
-    const baselineY = finalTextCenterY + (textBox.ascent - textBox.descent) / 2
+    const blockLeftX = originX + textAreaX + config.textOffsetX
+    const blockTopY = originY + textAreaY + config.textOffsetY
 
-    const letterSpacingAttr =
-      config.letterSpacing !== 0 ? ` letter-spacing="${config.letterSpacing}"` : ''
+    const alignLineX = (lineWidth: number): number => {
+      if (isHorizontal) {
+        return config.textPosition === 'left'
+          ? blockLeftX + (textBox.width - lineWidth)
+          : blockLeftX
+      }
+      if (config.textAlign === 'start') return blockLeftX
+      if (config.textAlign === 'end') return blockLeftX + (textBox.width - lineWidth)
+      return blockLeftX + (textBox.width - lineWidth) / 2
+    }
 
-    textSvg = `<text x="${finalTextX.toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${escapeXml(config.textColor)}" font-family="${escapeXml(config.fontFamily)}" font-size="${config.fontSize}" font-weight="${config.fontWeight}"${letterSpacingAttr}>${escapeXml(finalText)}</text>`
+    const subtitleFirst = config.subtitlePosition === 'above'
+    const mainTopY = subtitleFirst && hasSubtitle ? blockTopY + subBox.height + lineGap : blockTopY
+    const subTopY = subtitleFirst ? blockTopY : blockTopY + (hasMainText ? mainBox.height + lineGap : 0)
+
+    const textParts: string[] = []
+
+    if (hasMainText) {
+      const x = alignLineX(mainBox.width)
+      const centerY = mainTopY + mainBox.height / 2
+      const baselineY = centerY + (mainBox.ascent - mainBox.descent) / 2
+      const lsAttr = config.letterSpacing !== 0 ? ` letter-spacing="${config.letterSpacing}"` : ''
+      textParts.push(
+        `<text x="${x.toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${escapeXml(config.textColor)}" font-family="${escapeXml(config.fontFamily)}" font-size="${config.fontSize}" font-weight="${config.fontWeight}"${lsAttr}>${escapeXml(finalText)}</text>`,
+      )
+    }
+
+    if (hasSubtitle) {
+      const x = alignLineX(subBox.width)
+      const centerY = subTopY + subBox.height / 2
+      const baselineY = centerY + (subBox.ascent - subBox.descent) / 2
+      const lsAttr =
+        config.subtitleLetterSpacing !== 0
+          ? ` letter-spacing="${config.subtitleLetterSpacing}"`
+          : ''
+      textParts.push(
+        `<text x="${x.toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${escapeXml(config.subtitleColor)}" font-family="${escapeXml(config.fontFamily)}" font-size="${config.subtitleFontSize}" font-weight="${config.subtitleFontWeight}"${lsAttr}>${escapeXml(finalSubtitle)}</text>`,
+      )
+    }
+
+    textSvg = textParts.join('')
   }
 
   const svg = [

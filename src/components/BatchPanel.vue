@@ -256,7 +256,7 @@ function handleFileChange(event: Event) {
         <textarea
           v-model="rawText"
           rows="4"
-          placeholder="每行一个编码，或使用「扫码内容,显示文字」两列格式（支持直接从 Excel 复制粘贴）"
+          placeholder="每行一个编码，或使用「扫码内容,显示文字,副标题」最多三列格式（支持从 Excel 复制粘贴）"
           class="min-h-[84px] max-h-80 w-full resize-y rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
         />
         <div class="grid grid-cols-2 gap-1.5">
@@ -286,7 +286,7 @@ function handleFileChange(event: Event) {
         >
           <Upload class="mb-1.5 h-5 w-5 text-slate-400" />
           <span class="text-xs font-medium text-slate-700">点击选择 CSV / TXT 文件</span>
-          <span class="mt-0.5 text-[10px] text-slate-400">支持单列编码或「扫码值,显示文字」两列</span>
+          <span class="mt-0.5 text-[10px] text-slate-400">支持「编码」或「扫码值,显示文字,副标题」最多三列</span>
         </button>
         <input
           ref="fileInputRef"
@@ -365,6 +365,9 @@ function handleFileChange(event: Event) {
               </p>
               <p v-if="item.label && item.label !== item.code" class="truncate text-[10px] text-slate-400">
                 显示: {{ item.label }}
+              </p>
+              <p v-if="item.subtitle" class="truncate text-[10px] text-indigo-500/80">
+                副标题: {{ item.subtitle }}
               </p>
             </div>
           </div>

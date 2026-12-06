@@ -44,6 +44,7 @@ export function saveWorkspaceState(patch: Partial<WorkspaceState>): void {
         id: item.id,
         code: item.code,
         label: item.label,
+        subtitle: item.subtitle,
         verifyStatus: 'idle',
       }))
     }

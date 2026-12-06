@@ -78,7 +78,7 @@ function resetZoom() {
 }
 
 function renderGridThumbnail(item: BatchItem): string {
-  const res = renderLabelSvg(item.code, item.label || item.code, props.config)
+  const res = renderLabelSvg(item.code, item.label || item.code, props.config, item.subtitle || '')
   if (!res.svg) return ''
   return res.svg.replace(
     /<svg([^>]*)>/,

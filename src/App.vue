@@ -140,6 +140,7 @@ let verifyRunSeq = 0
 // Modal & feedback toast
 const saveModalOpen = ref(false)
 const pendingDeleteTemplate = ref<LabelTemplate | null>(null)
+const clearBatchConfirmOpen = ref(false)
 const dedupeModalOpen = ref(false)
 const dedupeGroups = ref<DuplicateGroup[]>([])
 const dedupeTotalRemoveCount = computed(() =>
@@ -181,8 +182,20 @@ const effectiveDisplayText = computed(() => {
   return singleCode.value
 })
 
+const effectiveSubtitle = computed(() => {
+  if (mode.value === 'batch') {
+    return activeBatchItem.value?.subtitle || ''
+  }
+  return ''
+})
+
 const renderResult = computed(() =>
-  renderLabelSvg(effectiveCode.value, effectiveDisplayText.value, currentConfig.value),
+  renderLabelSvg(
+    effectiveCode.value,
+    effectiveDisplayText.value,
+    currentConfig.value,
+    effectiveSubtitle.value,
+  ),
 )
 
 // Persist workspace UI state so refreshing restores the exact previous screen
@@ -569,7 +582,13 @@ function handleConfirmDedupe() {
   showToast(`已去除 ${removed} 条重复编码`)
 }
 
-function handleClearBatchItems() {
+function handleRequestClearBatchItems() {
+  if (batchItems.value.length === 0) return
+  clearBatchConfirmOpen.value = true
+}
+
+function handleConfirmClearBatchItems() {
+  clearBatchConfirmOpen.value = false
   batchItems.value = []
   selectedBatchId.value = null
   showToast('已清空批量列表', 'info')
@@ -588,7 +607,12 @@ async function handleBatchVerify() {
     const item = batchItems.value[i]
     item.verifyStatus = 'checking'
 
-    const rendered = renderLabelSvg(item.code, item.label || item.code, currentConfig.value)
+    const rendered = renderLabelSvg(
+      item.code,
+      item.label || item.code,
+      currentConfig.value,
+      item.subtitle || '',
+    )
     if (rendered.error || !rendered.svg) {
       item.verifyStatus = 'fail'
       item.verifyError = rendered.error || '渲染失败'
@@ -770,7 +794,7 @@ function handleCancelBatchExport() {
             @append-items="handleAppendBatchItems"
             @select-item="selectedBatchId = $event"
             @remove-item="handleRemoveBatchItem"
-            @clear-items="handleClearBatchItems"
+            @clear-items="handleRequestClearBatchItems"
             @dedupe-items="handleDedupeBatchItems"
             @start-export="handleStartBatchExport"
             @cancel-export="handleCancelBatchExport"
@@ -847,6 +871,16 @@ function handleCancelBatchExport() {
       confirm-text="确认删除"
       @close="pendingDeleteTemplate = null"
       @confirm="handleConfirmDeleteTemplate"
+    />
+
+    <!-- Clear Batch Confirm Modal -->
+    <ConfirmDialog
+      :open="clearBatchConfirmOpen"
+      title="确认清空批量列表"
+      :message="`确定要清空当前全部 ${batchItems.length} 条待生成编码吗？清空后需要重新生成或导入。`"
+      confirm-text="确认清空"
+      @close="clearBatchConfirmOpen = false"
+      @confirm="handleConfirmClearBatchItems"
     />
 
     <!-- Dedupe Confirm Modal -->

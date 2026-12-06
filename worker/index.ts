@@ -3,6 +3,13 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30 // 30 days
 const KV_STORE_KEY = 'liteqr:store:v1'
 const MAX_BODY_BYTES = 2 * 1024 * 1024 // 2 MB
 const MAX_TEMPLATES = 200
+const LOGIN_MAX_ATTEMPTS = 10
+const LOGIN_WINDOW_SECONDS = 60 * 10 // 10 minutes
+
+interface LoginRateLimitRecord {
+  count: number
+  resetAt: number
+}
 
 interface StoredCloudTemplates {
   schemaVersion: 1
@@ -178,6 +185,18 @@ async function readBoundedJson<T>(request: Request): Promise<{ ok: true; data: T
   }
 }
 
+async function getRateLimitKey(request: Request): Promise<string> {
+  const ip =
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'local'
+  const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`liteqr-rl:${ip}`))
+  const hex = Array.from(new Uint8Array(hashBuf).slice(0, 8))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+  return `liteqr:rl:${hex}`
+}
+
 async function handleApiRequest(request: Request, env: Env, url: URL): Promise<Response> {
   const { pathname } = url
   const method = request.method.toUpperCase()
@@ -209,6 +228,26 @@ async function handleApiRequest(request: Request, env: Env, url: URL): Promise<R
       return jsonResponse({ error: '服务端尚未配置 ACCESS_PASSWORD' }, 503)
     }
 
+    const rlKey = env.TEMPLATES_KV ? await getRateLimitKey(request) : null
+    let rlRecord: LoginRateLimitRecord | null = null
+
+    if (rlKey && env.TEMPLATES_KV) {
+      rlRecord = await env.TEMPLATES_KV.get<LoginRateLimitRecord>(rlKey, 'json')
+      if (rlRecord && rlRecord.count >= LOGIN_MAX_ATTEMPTS && rlRecord.resetAt > Date.now()) {
+        const waitMinutes = Math.max(1, Math.ceil((rlRecord.resetAt - Date.now()) / 60_000))
+        const retryAfter = Math.max(1, Math.ceil((rlRecord.resetAt - Date.now()) / 1000))
+        console.log(JSON.stringify({ event: 'auth_login_rate_limited', path: pathname }))
+        return jsonResponse(
+          {
+            authenticated: false,
+            error: `密码错误次数过多，请 ${waitMinutes} 分钟后再试`,
+          },
+          429,
+          { 'Retry-After': String(retryAfter) },
+        )
+      }
+    }
+
     const parsed = await readBoundedJson<{ password?: unknown }>(request)
     if (!parsed.ok) {
       return jsonResponse({ error: parsed.error }, parsed.status)
@@ -221,8 +260,33 @@ async function handleApiRequest(request: Request, env: Env, url: URL): Promise<R
 
     const valid = await constantTimeEqualString(password, env.ACCESS_PASSWORD)
     if (!valid) {
-      console.log(JSON.stringify({ event: 'auth_login_failed', path: pathname }))
-      return jsonResponse({ authenticated: false, error: '密码不正确，请重试' }, 401)
+      let remaining: number | null = null
+      if (rlKey && env.TEMPLATES_KV) {
+        const now = Date.now()
+        const isActive = rlRecord !== null && rlRecord.resetAt > now
+        const nextCount = isActive && rlRecord ? rlRecord.count + 1 : 1
+        const nextResetAt = isActive && rlRecord ? rlRecord.resetAt : now + LOGIN_WINDOW_SECONDS * 1000
+        const ttlSeconds = Math.max(60, Math.ceil((nextResetAt - now) / 1000))
+        await env.TEMPLATES_KV.put(
+          rlKey,
+          JSON.stringify({ count: nextCount, resetAt: nextResetAt } satisfies LoginRateLimitRecord),
+          { expirationTtl: ttlSeconds },
+        )
+        remaining = Math.max(0, LOGIN_MAX_ATTEMPTS - nextCount)
+      }
+
+      console.log(JSON.stringify({ event: 'auth_login_failed', path: pathname, remaining }))
+      const message =
+        remaining === 0
+          ? `密码错误次数过多，请 ${Math.ceil(LOGIN_WINDOW_SECONDS / 60)} 分钟后再试`
+          : remaining !== null && remaining <= 5
+            ? `密码不正确，还可尝试 ${remaining} 次`
+            : '密码不正确，请重试'
+      return jsonResponse({ authenticated: false, error: message }, remaining === 0 ? 429 : 401)
+    }
+
+    if (rlKey && env.TEMPLATES_KV && rlRecord) {
+      await env.TEMPLATES_KV.delete(rlKey)
     }
 
     const token = await createSessionToken(env)

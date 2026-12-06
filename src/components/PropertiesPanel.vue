@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Type,
 } from 'lucide-vue-next'
+import NumberSliderField from '@/components/NumberSliderField.vue'
 import { BARCODE_FORMAT_OPTIONS, FONT_OPTIONS } from '@/data/presets'
 import type {
   BarcodeFormat,
@@ -85,7 +86,6 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
   props.config.barcodeFormat = format
   if (props.mode === 'single') {
     const info = BARCODE_FORMAT_OPTIONS.find((o) => o.value === format)
-    // If switching to a strict numeric format while current singleCode has letters, offer sample
     if (info && ['EAN13', 'EAN8', 'UPC', 'ITF14'].includes(format) && !/^\d+$/.test(props.singleCode.trim())) {
       emit('update:singleCode', info.sample)
     }
@@ -182,24 +182,18 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
 
           <!-- QR Specific Controls -->
           <template v-if="config.codeType === 'qr'">
-            <div>
-              <div class="mb-1 flex items-center justify-between text-[11px]">
-                <span class="font-medium text-slate-600">二维码尺寸</span>
-                <span class="font-mono text-slate-500">{{ config.qrSize }} px</span>
-              </div>
-              <input
-                v-model.number="config.qrSize"
-                type="range"
-                min="64"
-                max="360"
-                step="2"
-                class="w-full accent-slate-900"
-              />
-            </div>
+            <NumberSliderField
+              v-model="config.qrSize"
+              label="二维码尺寸"
+              :min="64"
+              :max="360"
+              :step="2"
+              unit="px"
+            />
 
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="mb-1 block text-[11px] font-medium text-slate-600">容错等级</label>
+                <label class="mb-1.5 block text-[11px] font-medium text-slate-600">容错等级</label>
                 <div class="grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-0.5">
                   <button
                     v-for="lv in qrLevels"
@@ -218,20 +212,14 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
                 </div>
               </div>
 
-              <div>
-                <div class="mb-1 flex items-center justify-between text-[11px]">
-                  <span class="font-medium text-slate-600">静区留白</span>
-                  <span class="font-mono text-slate-500">{{ config.qrQuietZone }} 格</span>
-                </div>
-                <input
-                  v-model.number="config.qrQuietZone"
-                  type="range"
-                  min="0"
-                  max="6"
-                  step="1"
-                  class="mt-1.5 w-full accent-slate-900"
-                />
-              </div>
+              <NumberSliderField
+                v-model="config.qrQuietZone"
+                label="静区留白"
+                :min="0"
+                :max="6"
+                :step="1"
+                unit="格"
+              />
             </div>
           </template>
 
@@ -250,51 +238,30 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
               </select>
             </div>
 
-            <div>
-              <div class="mb-1 flex items-center justify-between text-[11px]">
-                <span class="font-medium text-slate-600">单条线宽</span>
-                <span class="font-mono text-slate-500">{{ config.barcodeWidth.toFixed(1) }} px</span>
-              </div>
-              <input
-                v-model.number="config.barcodeWidth"
-                type="range"
-                min="1"
-                max="5"
-                step="0.2"
-                class="w-full accent-slate-900"
-              />
-            </div>
+            <NumberSliderField
+              v-model="config.barcodeWidth"
+              label="单条线宽"
+              :min="1"
+              :max="5"
+              :step="0.2"
+              unit="px"
+            />
 
             <div class="grid grid-cols-2 gap-3">
-              <div>
-                <div class="mb-1 flex items-center justify-between text-[11px]">
-                  <span class="font-medium text-slate-600">条码高度</span>
-                  <span class="font-mono text-slate-500">{{ config.barcodeHeight }}</span>
-                </div>
-                <input
-                  v-model.number="config.barcodeHeight"
-                  type="range"
-                  min="32"
-                  max="200"
-                  step="2"
-                  class="w-full accent-slate-900"
-                />
-              </div>
-
-              <div>
-                <div class="mb-1 flex items-center justify-between text-[11px]">
-                  <span class="font-medium text-slate-600">左右静区</span>
-                  <span class="font-mono text-slate-500">{{ config.barcodeQuietZone }}</span>
-                </div>
-                <input
-                  v-model.number="config.barcodeQuietZone"
-                  type="range"
-                  min="0"
-                  max="32"
-                  step="1"
-                  class="w-full accent-slate-900"
-                />
-              </div>
+              <NumberSliderField
+                v-model="config.barcodeHeight"
+                label="条码高度"
+                :min="32"
+                :max="200"
+                :step="2"
+              />
+              <NumberSliderField
+                v-model="config.barcodeQuietZone"
+                label="左右静区"
+                :min="0"
+                :max="32"
+                :step="1"
+              />
             </div>
           </template>
 
@@ -410,20 +377,14 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
             </div>
 
             <!-- Gap -->
-            <div>
-              <div class="mb-1 flex items-center justify-between text-[11px]">
-                <span class="font-medium text-slate-600">码与文字间距</span>
-                <span class="font-mono text-slate-500">{{ config.textGap }} px</span>
-              </div>
-              <input
-                v-model.number="config.textGap"
-                type="range"
-                min="0"
-                max="120"
-                step="1"
-                class="w-full accent-slate-900"
-              />
-            </div>
+            <NumberSliderField
+              v-model="config.textGap"
+              label="码与文字间距"
+              :min="0"
+              :max="120"
+              :step="1"
+              unit="px"
+            />
 
             <!-- Fine Offset X / Y -->
             <div class="rounded-lg bg-slate-50 p-2.5">
@@ -440,34 +401,20 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
                 </button>
               </div>
               <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <div class="mb-0.5 flex justify-between text-[10px] text-slate-500">
-                    <span>水平 X</span>
-                    <span class="font-mono">{{ config.textOffsetX }}</span>
-                  </div>
-                  <input
-                    v-model.number="config.textOffsetX"
-                    type="range"
-                    min="-80"
-                    max="80"
-                    step="1"
-                    class="w-full accent-slate-900"
-                  />
-                </div>
-                <div>
-                  <div class="mb-0.5 flex justify-between text-[10px] text-slate-500">
-                    <span>垂直 Y</span>
-                    <span class="font-mono">{{ config.textOffsetY }}</span>
-                  </div>
-                  <input
-                    v-model.number="config.textOffsetY"
-                    type="range"
-                    min="-80"
-                    max="80"
-                    step="1"
-                    class="w-full accent-slate-900"
-                  />
-                </div>
+                <NumberSliderField
+                  v-model="config.textOffsetX"
+                  label="水平 X"
+                  :min="-80"
+                  :max="80"
+                  :step="1"
+                />
+                <NumberSliderField
+                  v-model="config.textOffsetY"
+                  label="垂直 Y"
+                  :min="-80"
+                  :max="80"
+                  :step="1"
+                />
               </div>
             </div>
 
@@ -485,25 +432,19 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
             </div>
 
             <!-- Font Size -->
-            <div>
-              <div class="mb-1 flex items-center justify-between text-[11px]">
-                <span class="font-medium text-slate-600">文字字号</span>
-                <span class="font-mono text-slate-500">{{ config.fontSize }} px</span>
-              </div>
-              <input
-                v-model.number="config.fontSize"
-                type="range"
-                min="12"
-                max="160"
-                step="1"
-                class="w-full accent-slate-900"
-              />
-            </div>
+            <NumberSliderField
+              v-model="config.fontSize"
+              label="主文字字号"
+              :min="12"
+              :max="160"
+              :step="1"
+              unit="px"
+            />
 
             <!-- Font Weight & Letter Spacing -->
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="mb-1 block text-[11px] font-medium text-slate-600">字重</label>
+                <label class="mb-1.5 block text-[11px] font-medium text-slate-600">字重</label>
                 <select
                   v-model.number="config.fontWeight"
                   class="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 outline-none focus:border-indigo-500"
@@ -514,25 +455,18 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
                 </select>
               </div>
 
-              <div>
-                <div class="mb-1 flex items-center justify-between text-[11px]">
-                  <span class="font-medium text-slate-600">字间距</span>
-                  <span class="font-mono text-slate-500">{{ config.letterSpacing }}</span>
-                </div>
-                <input
-                  v-model.number="config.letterSpacing"
-                  type="range"
-                  min="-4"
-                  max="20"
-                  step="0.5"
-                  class="mt-1.5 w-full accent-slate-900"
-                />
-              </div>
+              <NumberSliderField
+                v-model="config.letterSpacing"
+                label="字间距"
+                :min="-4"
+                :max="20"
+                :step="0.5"
+              />
             </div>
 
             <!-- Text Color -->
             <div>
-              <label class="mb-1 block text-[11px] font-medium text-slate-600">文字颜色</label>
+              <label class="mb-1 block text-[11px] font-medium text-slate-600">主文字颜色</label>
               <div class="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1">
                 <input
                   v-model="config.textColor"
@@ -545,6 +479,117 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
                   class="min-w-0 flex-1 font-mono text-[11px] text-slate-700 outline-none"
                 />
               </div>
+            </div>
+
+            <!-- Subtitle / Second Line Card -->
+            <div class="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+              <label class="flex cursor-pointer items-center justify-between text-xs font-medium text-slate-700">
+                <span>副标题 / 第二行文字</span>
+                <input
+                  v-model="config.subtitleEnabled"
+                  type="checkbox"
+                  class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+              </label>
+
+              <template v-if="config.subtitleEnabled">
+                <div>
+                  <label class="mb-1 block text-[11px] font-medium text-slate-600">
+                    {{ mode === 'batch' ? '默认副标题（未填第 3 列时显示）' : '副标题文字' }}
+                  </label>
+                  <input
+                    v-model="config.subtitleDefaultText"
+                    type="text"
+                    placeholder="例如：一楼电子料区 / 固定资产"
+                    class="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+                  />
+                </div>
+
+                <div>
+                  <label class="mb-1 block text-[11px] font-medium text-slate-600">相对位置</label>
+                  <div class="grid grid-cols-2 gap-1 rounded-lg bg-slate-200/70 p-0.5">
+                    <button
+                      type="button"
+                      class="rounded py-1 text-[11px] font-medium transition"
+                      :class="
+                        config.subtitlePosition === 'below'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      "
+                      @click="config.subtitlePosition = 'below'"
+                    >
+                      主文字下方
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded py-1 text-[11px] font-medium transition"
+                      :class="
+                        config.subtitlePosition === 'above'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      "
+                      @click="config.subtitlePosition = 'above'"
+                    >
+                      主文字上方
+                    </button>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2.5">
+                  <NumberSliderField
+                    v-model="config.subtitleFontSize"
+                    label="副标题字号"
+                    :min="10"
+                    :max="96"
+                    :step="1"
+                  />
+                  <NumberSliderField
+                    v-model="config.subtitleGap"
+                    label="行间距"
+                    :min="0"
+                    :max="60"
+                    :step="1"
+                  />
+                </div>
+
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="mb-1.5 block text-[11px] font-medium text-slate-600">字重</label>
+                    <select
+                      v-model.number="config.subtitleFontWeight"
+                      class="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 outline-none focus:border-indigo-500"
+                    >
+                      <option v-for="w in fontWeights" :key="w.value" :value="w.value">
+                        {{ w.label }}
+                      </option>
+                    </select>
+                  </div>
+
+                  <NumberSliderField
+                    v-model="config.subtitleLetterSpacing"
+                    label="字间距"
+                    :min="-2"
+                    :max="16"
+                    :step="0.5"
+                  />
+                </div>
+
+                <div>
+                  <label class="mb-1 block text-[11px] font-medium text-slate-600">副标题颜色</label>
+                  <div class="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1">
+                    <input
+                      v-model="config.subtitleColor"
+                      type="color"
+                      class="h-4 w-4 cursor-pointer rounded border-0 bg-transparent p-0"
+                    />
+                    <input
+                      v-model="config.subtitleColor"
+                      type="text"
+                      class="min-w-0 flex-1 font-mono text-[11px] text-slate-700 outline-none"
+                    />
+                  </div>
+                </div>
+              </template>
             </div>
           </template>
         </div>
@@ -579,54 +624,33 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
 
           <template v-if="config.frameEnabled">
             <div class="grid grid-cols-2 gap-3">
-              <div>
-                <div class="mb-1 flex justify-between text-[11px]">
-                  <span class="font-medium text-slate-600">线宽</span>
-                  <span class="font-mono text-slate-500">{{ config.frameWidth }} px</span>
-                </div>
-                <input
-                  v-model.number="config.frameWidth"
-                  type="range"
-                  min="1"
-                  max="12"
-                  step="0.5"
-                  class="w-full accent-slate-900"
-                />
-              </div>
-              <div>
-                <div class="mb-1 flex justify-between text-[11px]">
-                  <span class="font-medium text-slate-600">圆角半径</span>
-                  <span class="font-mono text-slate-500">{{ config.frameRadius }} px</span>
-                </div>
-                <input
-                  v-model.number="config.frameRadius"
-                  type="range"
-                  min="0"
-                  max="40"
-                  step="1"
-                  class="w-full accent-slate-900"
-                />
-              </div>
+              <NumberSliderField
+                v-model="config.frameWidth"
+                label="线宽"
+                :min="1"
+                :max="12"
+                :step="0.5"
+              />
+              <NumberSliderField
+                v-model="config.frameRadius"
+                label="圆角"
+                :min="0"
+                :max="40"
+                :step="1"
+              />
             </div>
 
             <div class="grid grid-cols-2 gap-3">
-              <div>
-                <div class="mb-1 flex justify-between text-[11px]">
-                  <span class="font-medium text-slate-600">框内边距</span>
-                  <span class="font-mono text-slate-500">{{ config.framePadding }} px</span>
-                </div>
-                <input
-                  v-model.number="config.framePadding"
-                  type="range"
-                  min="0"
-                  max="36"
-                  step="1"
-                  class="w-full accent-slate-900"
-                />
-              </div>
+              <NumberSliderField
+                v-model="config.framePadding"
+                label="框内边距"
+                :min="0"
+                :max="36"
+                :step="1"
+              />
 
               <div>
-                <label class="mb-1 block text-[11px] font-medium text-slate-600">边框颜色</label>
+                <label class="mb-1.5 block text-[11px] font-medium text-slate-600">边框颜色</label>
                 <div class="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1">
                   <input
                     v-model="config.frameColor"
@@ -664,34 +688,20 @@ function handleBarcodeFormatChange(format: BarcodeFormat) {
 
         <div v-show="sections.canvas" class="space-y-3 px-4 pb-4">
           <div class="grid grid-cols-2 gap-3">
-            <div>
-              <div class="mb-1 flex justify-between text-[11px]">
-                <span class="font-medium text-slate-600">左右留白</span>
-                <span class="font-mono text-slate-500">{{ config.canvasPaddingX }}</span>
-              </div>
-              <input
-                v-model.number="config.canvasPaddingX"
-                type="range"
-                min="0"
-                max="80"
-                step="1"
-                class="w-full accent-slate-900"
-              />
-            </div>
-            <div>
-              <div class="mb-1 flex justify-between text-[11px]">
-                <span class="font-medium text-slate-600">上下留白</span>
-                <span class="font-mono text-slate-500">{{ config.canvasPaddingY }}</span>
-              </div>
-              <input
-                v-model.number="config.canvasPaddingY"
-                type="range"
-                min="0"
-                max="80"
-                step="1"
-                class="w-full accent-slate-900"
-              />
-            </div>
+            <NumberSliderField
+              v-model="config.canvasPaddingX"
+              label="左右留白"
+              :min="0"
+              :max="80"
+              :step="1"
+            />
+            <NumberSliderField
+              v-model="config.canvasPaddingY"
+              label="上下留白"
+              :min="0"
+              :max="80"
+              :step="1"
+            />
           </div>
 
           <label class="flex cursor-pointer items-center justify-between text-xs text-slate-700">

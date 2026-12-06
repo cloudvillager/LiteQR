@@ -198,10 +198,11 @@ function formatNumber(n: number, padLen: number): string {
 
 /**
  * Parse multiline text / CSV / Excel-pasted TSV lines.
- * Supports:
+ * Supports 1 to 3 columns:
  *   A-01-05
  *   https://example.com/a1,A-01-05
- *   https://example.com/a1\tA-01-05
+ *   A-01-05,A-01-05,电子料区
+ *   A-01-05,,电子料区
  */
 export function parseBatchText(rawText: string): BatchItem[] {
   const lines = rawText
@@ -218,15 +219,18 @@ export function parseBatchText(rawText: string): BatchItem[] {
 
     let code = line
     let label = ''
+    let subtitle = ''
 
     if (line.includes('\t')) {
-      const [c, ...rest] = line.split('\t')
-      code = unquoteCsvCell(c)
-      label = unquoteCsvCell(rest.join('\t'))
+      const cols = line.split('\t').map(unquoteCsvCell)
+      code = cols[0] || ''
+      label = cols[1] || ''
+      subtitle = cols.slice(2).join(' ').trim()
     } else if (line.includes(',')) {
-      const [c, ...rest] = splitCsvRow(line)
-      code = c
-      label = rest.join(',').trim()
+      const cols = splitCsvRow(line)
+      code = cols[0] || ''
+      label = cols[1] || ''
+      subtitle = cols.slice(2).join(',').trim()
     }
 
     if (!code) return
@@ -235,6 +239,7 @@ export function parseBatchText(rawText: string): BatchItem[] {
       id: `txt-${now}-${idx}`,
       code,
       label: label === code ? '' : label,
+      subtitle: subtitle || undefined,
       verifyStatus: 'idle',
     })
   })

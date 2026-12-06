@@ -181,7 +181,7 @@ export async function exportBatchZip(options: BatchExportOptions): Promise<Batch
 
     const item = items[i]
     const displayText = item.label || item.code
-    const rendered = renderLabelSvg(item.code, displayText, config)
+    const rendered = renderLabelSvg(item.code, displayText, config, item.subtitle || '')
 
     if (rendered.error || !rendered.svg) {
       failedItems.push({ code: item.code, error: rendered.error || '渲染失败' })
