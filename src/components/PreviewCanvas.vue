@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   Grid,
@@ -63,7 +65,40 @@ watch([zoom, showCheckerboard, batchViewMode], ([z, checker, viewMode]) => {
 const scaledExportWidth = computed(() => Math.round(props.renderResult.width * props.config.exportScale))
 const scaledExportHeight = computed(() => Math.round(props.renderResult.height * props.config.exportScale))
 
-const visibleGridItems = computed(() => props.batchItems.slice(0, 60))
+const GRID_PAGE_SIZE = 60
+const gridPage = ref(1)
+const gridContainerRef = ref<HTMLElement | null>(null)
+
+const totalGridPages = computed(() =>
+  Math.max(1, Math.ceil(props.batchItems.length / GRID_PAGE_SIZE)),
+)
+
+watch(
+  () => props.batchItems.length,
+  () => {
+    if (gridPage.value > totalGridPages.value) {
+      gridPage.value = totalGridPages.value
+    }
+  },
+)
+
+const gridRangeStart = computed(() =>
+  props.batchItems.length === 0 ? 0 : (gridPage.value - 1) * GRID_PAGE_SIZE + 1,
+)
+const gridRangeEnd = computed(() =>
+  Math.min(props.batchItems.length, gridPage.value * GRID_PAGE_SIZE),
+)
+
+const visibleGridItems = computed(() => {
+  const start = (gridPage.value - 1) * GRID_PAGE_SIZE
+  return props.batchItems.slice(start, start + GRID_PAGE_SIZE)
+})
+
+function setGridPage(nextPage: number) {
+  const clamped = Math.min(totalGridPages.value, Math.max(1, nextPage))
+  gridPage.value = clamped
+  gridContainerRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
+}
 
 function zoomIn() {
   zoom.value = Math.min(2.5, Number((zoom.value + 0.15).toFixed(2)))
@@ -198,6 +233,7 @@ function renderGridThumbnail(item: BatchItem): string {
     <!-- Batch Grid Overview Mode -->
     <div
       v-if="mode === 'batch' && batchViewMode === 'grid'"
+      ref="gridContainerRef"
       class="flex-1 overflow-y-auto p-5"
     >
       <div
@@ -210,6 +246,40 @@ function renderGridThumbnail(item: BatchItem): string {
       </div>
 
       <template v-else>
+        <!-- Top Pagination Strip (when multiple pages) -->
+        <div
+          v-if="totalGridPages > 1"
+          class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600 shadow-xs"
+        >
+          <span>
+            当前展示第 <span class="font-semibold text-slate-900">{{ gridRangeStart }}–{{ gridRangeEnd }}</span> 条（共
+            <span class="font-semibold text-slate-900">{{ batchItems.length }}</span> 条，导出 ZIP 将包含全部）
+          </span>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              :disabled="gridPage <= 1"
+              class="flex items-center gap-0.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              @click="setGridPage(gridPage - 1)"
+            >
+              <ChevronLeft class="h-3.5 w-3.5" />
+              <span>上一页</span>
+            </button>
+            <span class="min-w-[60px] text-center font-mono text-xs text-slate-700">
+              {{ gridPage }} / {{ totalGridPages }}
+            </span>
+            <button
+              type="button"
+              :disabled="gridPage >= totalGridPages"
+              class="flex items-center gap-0.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              @click="setGridPage(gridPage + 1)"
+            >
+              <span>下一页</span>
+              <ChevronRight class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div
             v-for="item in visibleGridItems"
@@ -250,12 +320,33 @@ function renderGridThumbnail(item: BatchItem): string {
           </div>
         </div>
 
-        <p
-          v-if="batchItems.length > visibleGridItems.length"
-          class="mt-4 text-center text-xs text-slate-400"
+        <!-- Bottom Pagination Strip (when multiple pages) -->
+        <div
+          v-if="totalGridPages > 1"
+          class="mt-5 flex items-center justify-center gap-2"
         >
-          网格预览仅展示前 {{ visibleGridItems.length }} 项（共 {{ batchItems.length }} 项），打包 ZIP 将导出全部内容
-        </p>
+          <button
+            type="button"
+            :disabled="gridPage <= 1"
+            class="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            @click="setGridPage(gridPage - 1)"
+          >
+            <ChevronLeft class="h-3.5 w-3.5" />
+            <span>上一页</span>
+          </button>
+          <span class="px-2 font-mono text-xs text-slate-600">
+            第 {{ gridPage }} / {{ totalGridPages }} 页
+          </span>
+          <button
+            type="button"
+            :disabled="gridPage >= totalGridPages"
+            class="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            @click="setGridPage(gridPage + 1)"
+          >
+            <span>下一页</span>
+            <ChevronRight class="h-3.5 w-3.5" />
+          </button>
+        </div>
       </template>
     </div>
 

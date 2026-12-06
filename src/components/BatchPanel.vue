@@ -2,7 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  Copy,
+  FilePenLine,
   FileSpreadsheet,
   FolderArchive,
   HelpCircle,
@@ -48,6 +52,13 @@ const inputTab = ref<'sequence' | 'text' | 'file'>(savedBatchUi.batchInputTab ||
 const sequencePattern = ref(savedBatchUi.sequencePattern ?? 'A-{01..03}-{01..05}')
 const rawText = ref(savedBatchUi.rawBatchText ?? 'A-01-01\nA-01-02\nA-01-03\nA-01-04\nA-01-05')
 const fileInputRef = ref<HTMLInputElement | null>(null)
+const showSequencePreview = ref(true)
+const showAllSequencePreview = ref(false)
+const copiedSequence = ref(false)
+
+watch(sequencePattern, () => {
+  showAllSequencePreview.value = false
+})
 
 watch([inputTab, sequencePattern, rawText], ([tab, pattern, text]) => {
   saveWorkspaceState({
@@ -58,6 +69,36 @@ watch([inputTab, sequencePattern, rawText], ([tab, pattern, text]) => {
 })
 
 const sequencePreview = computed(() => expandSequencePattern(sequencePattern.value))
+
+const visibleSequencePreviewItems = computed(() => {
+  const list = sequencePreview.value.items
+  if (showAllSequencePreview.value || list.length <= 200) return list
+  return list.slice(0, 200)
+})
+
+async function copySequenceCodes() {
+  const list = sequencePreview.value.items
+  if (list.length === 0) return
+  const text = list.map((i) => i.code).join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    copiedSequence.value = true
+    setTimeout(() => {
+      copiedSequence.value = false
+    }, 1600)
+  } catch {
+    // Fallback: move to text tab so user can select/copy manually
+    rawText.value = text
+    inputTab.value = 'text'
+  }
+}
+
+function sendSequenceToTextEditor() {
+  const list = sequencePreview.value.items
+  if (list.length === 0) return
+  rawText.value = list.map((i) => i.code).join('\n')
+  inputTab.value = 'text'
+}
 
 const verifyStats = computed(() => {
   let pass = 0
@@ -228,6 +269,71 @@ function handleFileChange(event: Event) {
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- Live Expanded Sequence Preview -->
+        <div
+          v-if="!sequencePreview.error && sequencePreview.items.length > 0"
+          class="rounded-lg border border-slate-200 bg-slate-50/70"
+        >
+          <div class="flex items-center justify-between gap-1 border-b border-slate-200/70 px-2 py-1.5">
+            <button
+              type="button"
+              class="flex items-center gap-1 text-[11px] font-medium text-slate-600 transition hover:text-slate-900"
+              @click="showSequencePreview = !showSequencePreview"
+            >
+              <ChevronDown
+                class="h-3.5 w-3.5 text-slate-400 transition-transform"
+                :class="{ '-rotate-90': !showSequencePreview }"
+              />
+              <span>预览展开结果</span>
+            </button>
+
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                title="复制全部展开后的编码"
+                class="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-600 transition hover:bg-white hover:text-slate-900"
+                @click="copySequenceCodes"
+              >
+                <Check v-if="copiedSequence" class="h-3 w-3 text-emerald-600" />
+                <Copy v-else class="h-3 w-3" />
+                <span>{{ copiedSequence ? '已复制' : '复制' }}</span>
+              </button>
+              <button
+                type="button"
+                title="展开到文本粘贴框中逐条编辑"
+                class="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 transition hover:bg-indigo-50"
+                @click="sendSequenceToTextEditor"
+              >
+                <FilePenLine class="h-3 w-3" />
+                <span>转文本编辑</span>
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="showSequencePreview"
+            class="max-h-36 overflow-y-auto px-2 py-1.5 font-mono text-[11px] leading-relaxed text-slate-700"
+          >
+            <div
+              v-for="(item, idx) in visibleSequencePreviewItems"
+              :key="item.id"
+              class="flex items-baseline gap-2 rounded px-1 hover:bg-white/80"
+            >
+              <span class="w-5 shrink-0 text-right text-[10px] text-slate-400">{{ idx + 1 }}</span>
+              <span class="break-all">{{ item.code }}</span>
+            </div>
+
+            <button
+              v-if="!showAllSequencePreview && sequencePreview.items.length > 200"
+              type="button"
+              class="mt-1.5 w-full rounded bg-white py-1 text-center font-sans text-[10px] font-medium text-indigo-600 transition hover:bg-indigo-50"
+              @click="showAllSequencePreview = true"
+            >
+              显示全部 {{ sequencePreview.items.length }} 条
+            </button>
           </div>
         </div>
 
