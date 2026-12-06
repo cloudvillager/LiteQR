@@ -11,8 +11,7 @@
   },
   "kv_namespaces": [
     {
-      "binding": "TEMPLATES_KV",
-      "id": "00000000000000000000000000000000"
+      "binding": "TEMPLATES_KV"
     }
   ],
   "observability": {
