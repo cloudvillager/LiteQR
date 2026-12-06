@@ -5,9 +5,13 @@ node_modules/
 dist/
 dist-ssr/
 
-# Local tooling caches
+# Local tooling caches & secrets
 .wrangler/
 .vite/
+.dev.vars
+.env
+.env.*
+!.dev.vars.example
 *.local
 
 # Logs

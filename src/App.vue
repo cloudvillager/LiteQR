@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Bookmark, Layers } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Bookmark, Layers, Loader2 } from 'lucide-vue-next'
 import TopBar from '@/components/TopBar.vue'
 import TemplateSidebar from '@/components/TemplateSidebar.vue'
 import PreviewCanvas from '@/components/PreviewCanvas.vue'
 import PropertiesPanel from '@/components/PropertiesPanel.vue'
 import BatchPanel from '@/components/BatchPanel.vue'
 import SaveTemplateModal from '@/components/SaveTemplateModal.vue'
+import LoginView from '@/components/LoginView.vue'
 import { useTemplates } from '@/composables/useTemplates'
+import { fetchAuthStatus, loginWithPassword, logoutSession } from '@/core/cloudApi'
 import { renderLabelSvg } from '@/core/svgRenderer'
 import { verifyLabelSvg } from '@/core/verifier'
 import {
@@ -21,6 +23,15 @@ import {
 import { expandSequencePattern } from '@/core/sequence'
 import type { BatchItem, VerifyResult } from '@/types/template'
 
+// Auth gate state (Mode A: full-site gate when Cloudflare Worker API is active)
+const authChecking = ref(true)
+const authMode = ref<'cloud' | 'local'>('local')
+const authConfigured = ref(true)
+const authConfigWarning = ref<string | undefined>(undefined)
+const isAuthenticated = ref(false)
+const loginSubmitting = ref(false)
+const loginError = ref('')
+
 const {
   builtinTemplates,
   customTemplates,
@@ -29,6 +40,11 @@ const {
   defaultTemplateId,
   currentConfig,
   hasUnsavedChanges,
+  syncStatus,
+  syncError,
+  enableCloudSync,
+  disableCloudSync,
+  retryCloudSync,
   selectTemplate,
   resetToActiveTemplate,
   saveAsNewTemplate,
@@ -39,7 +55,12 @@ const {
   setAsDefaultTemplate,
   exportTemplatesJson,
   importTemplatesJson,
-} = useTemplates()
+} = useTemplates({
+  onAuthExpired: () => {
+    isAuthenticated.value = false
+    loginError.value = '登录已过期，请重新输入密码'
+  },
+})
 
 // Mode & Sidebar tabs
 const mode = ref<'single' | 'batch'>('single')
@@ -188,6 +209,61 @@ watch(
   },
   { immediate: true },
 )
+
+onMounted(async () => {
+  const status = await fetchAuthStatus()
+  authMode.value = status.mode
+  authConfigured.value = status.configured
+  authConfigWarning.value = status.error
+  isAuthenticated.value = status.authenticated
+  authChecking.value = false
+
+  if (status.mode === 'cloud' && status.authenticated) {
+    const { migratedLocal } = await enableCloudSync()
+    if (migratedLocal > 0) {
+      showToast(`已自动将本地 ${migratedLocal} 个模板同步到云端`, 'info')
+    }
+  }
+})
+
+async function handleLoginSubmit(password: string) {
+  loginSubmitting.value = true
+  loginError.value = ''
+  try {
+    const res = await loginWithPassword(password)
+    if (!res.ok) {
+      loginError.value = res.error || '密码不正确，请重试'
+      return
+    }
+    isAuthenticated.value = true
+    const { migratedLocal } = await enableCloudSync()
+    if (migratedLocal > 0) {
+      showToast(`登录成功，已导入 ${migratedLocal} 个模板`)
+    } else {
+      showToast('登录成功')
+    }
+  } catch {
+    loginError.value = '网络异常，请稍后重试'
+  } finally {
+    loginSubmitting.value = false
+  }
+}
+
+async function handleLogout() {
+  disableCloudSync()
+  await logoutSession()
+  isAuthenticated.value = false
+  loginError.value = ''
+}
+
+async function handleRetrySync() {
+  const ok = await retryCloudSync()
+  if (ok) {
+    showToast('云端模板已同步')
+  } else {
+    showToast(syncError.value || '云端同步失败', 'error')
+  }
+}
 
 onBeforeUnmount(() => {
   if (verifyTimer) clearTimeout(verifyTimer)
@@ -452,7 +528,27 @@ function handleCancelBatchExport() {
 </script>
 
 <template>
-  <div class="flex h-screen flex-col overflow-hidden bg-slate-50">
+  <!-- Initial auth check splash -->
+  <div
+    v-if="authChecking"
+    class="flex h-screen flex-col items-center justify-center gap-3 bg-slate-100 text-slate-500"
+  >
+    <Loader2 class="h-6 w-6 animate-spin text-slate-700" />
+    <p class="text-xs font-medium">正在连接 LiteQR...</p>
+  </div>
+
+  <!-- Mode A: Full-site Login Screen -->
+  <LoginView
+    v-else-if="authMode === 'cloud' && !isAuthenticated"
+    :configured="authConfigured"
+    :config-warning="authConfigWarning"
+    :submitting="loginSubmitting"
+    :error-message="loginError"
+    @submit="handleLoginSubmit"
+  />
+
+  <!-- Main Authenticated Workspace -->
+  <div v-else class="flex h-screen flex-col overflow-hidden bg-slate-50">
     <!-- Top Toolbar -->
     <TopBar
       v-model:mode="mode"
@@ -461,12 +557,17 @@ function handleCancelBatchExport() {
       :has-unsaved-changes="hasUnsavedChanges"
       :can-export="Boolean(renderResult.svg && !renderResult.error)"
       :is-exporting-zip="isExportingZip"
+      :cloud-mode="authMode === 'cloud'"
+      :sync-status="syncStatus"
+      :sync-error="syncError"
       @save-new-template="saveModalOpen = true"
       @update-template="handleUpdateActiveTemplate"
       @reset-template="handleResetTemplate"
       @export-png="handleExportPng"
       @export-jpg="handleExportJpg"
       @export-batch-zip="handleStartBatchExport"
+      @retry-sync="handleRetrySync"
+      @logout="handleLogout"
     />
 
     <!-- Main 3-column Workspace -->

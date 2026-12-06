@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import {
+  CloudAlert,
   Download,
   FolderArchive,
   Layers,
+  LogOut,
   QrCode,
   RotateCcw,
   Save,
   SaveAll,
 } from 'lucide-vue-next'
+import type { SyncStatus } from '@/composables/useTemplates'
 import type { LabelTemplate } from '@/types/template'
 
 defineProps<{
@@ -17,6 +20,9 @@ defineProps<{
   hasUnsavedChanges: boolean
   canExport: boolean
   isExportingZip: boolean
+  cloudMode: boolean
+  syncStatus: SyncStatus
+  syncError: string | null
 }>()
 
 const emit = defineEmits<{
@@ -27,6 +33,8 @@ const emit = defineEmits<{
   (e: 'export-png'): void
   (e: 'export-jpg'): void
   (e: 'export-batch-zip'): void
+  (e: 'retry-sync'): void
+  (e: 'logout'): void
 }>()
 </script>
 
@@ -41,9 +49,6 @@ const emit = defineEmits<{
         <div class="leading-tight">
           <div class="flex items-center gap-1.5">
             <span class="text-sm font-bold tracking-tight text-slate-900">LiteQR</span>
-            <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-              纯本地
-            </span>
           </div>
           <p class="hidden text-[11px] text-slate-400 sm:block">二维码 / 条形码标签生成器</p>
         </div>
@@ -170,6 +175,32 @@ const emit = defineEmits<{
         >
           <FolderArchive class="h-3.5 w-3.5" />
           <span>{{ isExportingZip ? '打包中...' : '导出 ZIP' }}</span>
+        </button>
+      </template>
+
+      <!-- Logout & Error Retry -->
+      <template v-if="cloudMode">
+        <div class="h-5 w-px bg-slate-200" />
+
+        <button
+          v-if="syncStatus === 'error'"
+          type="button"
+          :title="syncError || '模板保存失败，点击重试'"
+          class="flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-medium text-rose-700 transition hover:bg-rose-100"
+          @click="emit('retry-sync')"
+        >
+          <CloudAlert class="h-3.5 w-3.5" />
+          <span class="hidden xl:inline">重试保存</span>
+        </button>
+
+        <button
+          type="button"
+          title="退出登录"
+          class="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+          @click="emit('logout')"
+        >
+          <LogOut class="h-3.5 w-3.5" />
+          <span class="hidden md:inline">退出</span>
         </button>
       </template>
     </div>

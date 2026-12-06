@@ -1,35 +1,44 @@
 import { computed, ref, watch } from 'vue'
 import { BUILTIN_TEMPLATES, createBaseConfig } from '@/data/presets'
+import { AuthExpiredError, fetchCloudTemplates, saveCloudTemplates } from '@/core/cloudApi'
 import type { LabelStyleConfig, LabelTemplate, TemplateExportPayload } from '@/types/template'
 
 const STORAGE_KEY_TEMPLATES = 'liteqr.customTemplates.v1'
 const STORAGE_KEY_DEFAULT_ID = 'liteqr.defaultTemplateId.v1'
 
+export type SyncStatus = 'idle' | 'loading' | 'syncing' | 'synced' | 'error'
+
 function deepCloneConfig(config: LabelStyleConfig): LabelStyleConfig {
   return JSON.parse(JSON.stringify(config)) as LabelStyleConfig
 }
 
-function loadCustomTemplates(): LabelTemplate[] {
+function normalizeCustomTemplates(rawList: unknown): LabelTemplate[] {
+  if (!Array.isArray(rawList)) return []
+  return rawList
+    .filter(
+      (t): t is LabelTemplate =>
+        Boolean(t) && typeof t.id === 'string' && typeof t.name === 'string' && Boolean(t.config),
+    )
+    .map((t) => ({
+      ...t,
+      schemaVersion: 1 as const,
+      builtin: false,
+      sampleCode: typeof t.sampleCode === 'string' && t.sampleCode ? t.sampleCode : 'A-01-05',
+      config: createBaseConfig(t.config),
+    }))
+}
+
+function loadLocalCustomTemplates(): LabelTemplate[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_TEMPLATES)
     if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter((t): t is LabelTemplate => t && typeof t.id === 'string' && typeof t.name === 'string' && t.config)
-      .map((t) => ({
-        ...t,
-        schemaVersion: 1 as const,
-        builtin: false,
-        sampleCode: typeof t.sampleCode === 'string' && t.sampleCode ? t.sampleCode : 'A-01-05',
-        config: createBaseConfig(t.config),
-      }))
+    return normalizeCustomTemplates(JSON.parse(raw))
   } catch {
     return []
   }
 }
 
-function loadDefaultTemplateId(): string {
+function loadLocalDefaultTemplateId(): string {
   try {
     return localStorage.getItem(STORAGE_KEY_DEFAULT_ID) || BUILTIN_TEMPLATES[0].id
   } catch {
@@ -37,16 +46,24 @@ function loadDefaultTemplateId(): string {
   }
 }
 
-export function useTemplates() {
-  const customTemplates = ref<LabelTemplate[]>(loadCustomTemplates())
-  const defaultTemplateId = ref<string>(loadDefaultTemplateId())
+export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
+  const customTemplates = ref<LabelTemplate[]>(loadLocalCustomTemplates())
+  const defaultTemplateId = ref<string>(loadLocalDefaultTemplateId())
+
+  // Cloud sync state
+  const cloudSyncEnabled = ref(false)
+  const syncStatus = ref<SyncStatus>('idle')
+  const syncError = ref<string | null>(null)
+  const lastSyncedAt = ref<number | null>(null)
+
+  let suppressNextCloudPush = false
+  let cloudPushTimer: ReturnType<typeof setTimeout> | null = null
 
   const allTemplates = computed<LabelTemplate[]>(() => [
     ...BUILTIN_TEMPLATES,
     ...customTemplates.value,
   ])
 
-  // Ensure defaultTemplateId points to an existing template
   const resolvedDefaultTemplate = computed<LabelTemplate>(() => {
     return (
       allTemplates.value.find((t) => t.id === defaultTemplateId.value) ||
@@ -67,6 +84,37 @@ export function useTemplates() {
     return JSON.stringify(tpl.config) !== JSON.stringify(currentConfig.value)
   })
 
+  async function pushTemplatesToCloud(): Promise<boolean> {
+    if (!cloudSyncEnabled.value) return false
+    syncStatus.value = 'syncing'
+    syncError.value = null
+    try {
+      const res = await saveCloudTemplates(customTemplates.value, defaultTemplateId.value)
+      lastSyncedAt.value = res.updatedAt
+      syncStatus.value = 'synced'
+      return true
+    } catch (err) {
+      if (err instanceof AuthExpiredError) {
+        cloudSyncEnabled.value = false
+        syncStatus.value = 'idle'
+        options.onAuthExpired?.()
+        return false
+      }
+      syncStatus.value = 'error'
+      syncError.value = err instanceof Error ? err.message : '云端同步失败'
+      return false
+    }
+  }
+
+  function scheduleCloudPush() {
+    if (!cloudSyncEnabled.value || suppressNextCloudPush) return
+    if (cloudPushTimer) clearTimeout(cloudPushTimer)
+    syncStatus.value = 'syncing'
+    cloudPushTimer = setTimeout(() => {
+      void pushTemplatesToCloud()
+    }, 350)
+  }
+
   watch(
     customTemplates,
     (list) => {
@@ -75,6 +123,7 @@ export function useTemplates() {
       } catch {
         // Ignore storage quota errors
       }
+      scheduleCloudPush()
     },
     { deep: true },
   )
@@ -85,7 +134,64 @@ export function useTemplates() {
     } catch {
       // Ignore storage errors
     }
+    scheduleCloudPush()
   })
+
+  async function enableCloudSync(): Promise<{ migratedLocal: number }> {
+    cloudSyncEnabled.value = true
+    syncStatus.value = 'loading'
+    syncError.value = null
+
+    try {
+      const cloud = await fetchCloudTemplates()
+      const cloudList = normalizeCustomTemplates(cloud.templates)
+
+      // If cloud is brand new (empty) while this browser already has local custom templates,
+      // push local templates up to cloud so the user never loses existing work.
+      if (cloudList.length === 0 && cloud.updatedAt === null && customTemplates.value.length > 0) {
+        const migratedLocal = customTemplates.value.length
+        await pushTemplatesToCloud()
+        return { migratedLocal }
+      }
+
+      suppressNextCloudPush = true
+      customTemplates.value = cloudList
+      if (cloud.defaultTemplateId) {
+        defaultTemplateId.value = cloud.defaultTemplateId
+      }
+      const nextDefault =
+        [...BUILTIN_TEMPLATES, ...cloudList].find((t) => t.id === defaultTemplateId.value) ||
+        BUILTIN_TEMPLATES[0]
+      activeTemplateId.value = nextDefault.id
+      currentConfig.value = deepCloneConfig(nextDefault.config)
+      suppressNextCloudPush = false
+
+      lastSyncedAt.value = cloud.updatedAt
+      syncStatus.value = 'synced'
+      return { migratedLocal: 0 }
+    } catch (err) {
+      suppressNextCloudPush = false
+      if (err instanceof AuthExpiredError) {
+        cloudSyncEnabled.value = false
+        syncStatus.value = 'idle'
+        options.onAuthExpired?.()
+        return { migratedLocal: 0 }
+      }
+      syncStatus.value = 'error'
+      syncError.value = err instanceof Error ? err.message : '拉取云端模板失败'
+      return { migratedLocal: 0 }
+    }
+  }
+
+  function disableCloudSync(): void {
+    if (cloudPushTimer) {
+      clearTimeout(cloudPushTimer)
+      cloudPushTimer = null
+    }
+    cloudSyncEnabled.value = false
+    syncStatus.value = 'idle'
+    syncError.value = null
+  }
 
   function selectTemplate(templateId: string): LabelTemplate | null {
     const found = allTemplates.value.find((t) => t.id === templateId)
@@ -243,6 +349,13 @@ export function useTemplates() {
     defaultTemplateId,
     currentConfig,
     hasUnsavedChanges,
+    cloudSyncEnabled,
+    syncStatus,
+    syncError,
+    lastSyncedAt,
+    enableCloudSync,
+    disableCloudSync,
+    retryCloudSync: pushTemplatesToCloud,
     selectTemplate,
     resetToActiveTemplate,
     saveAsNewTemplate,
