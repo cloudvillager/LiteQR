@@ -5,6 +5,7 @@ export interface DuplicateGroup {
   key: string
   code: string
   label: string
+  subtitle?: string
   rows: number[] // 1-based row indices
   removeCount: number
 }
@@ -69,6 +70,12 @@ const emit = defineEmits<{
                   class="truncate rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-600"
                 >
                   显示: {{ group.label }}
+                </span>
+                <span
+                  v-if="group.subtitle"
+                  class="truncate rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] text-indigo-700"
+                >
+                  副标题: {{ group.subtitle }}
                 </span>
               </div>
               <p class="mt-1 text-[11px] text-slate-500">

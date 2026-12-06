@@ -2,17 +2,24 @@ import JSZip from 'jszip'
 import type { BatchItem, LabelStyleConfig } from '@/types/template'
 import { renderLabelSvg } from '@/core/svgRenderer'
 
+const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
 /**
  * Sanitize an arbitrary code string into a safe filename across Windows/macOS/Linux.
  */
 export function sanitizeFileName(raw: string, fallback = 'liteqr'): string {
-  const cleaned = raw
+  let cleaned = raw
     .trim()
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
     .replace(/\s+/g, '_')
     .replace(/^\.+/, '')
+    .replace(/[. ]+$/, '')
     .slice(0, 120)
-  return cleaned || fallback
+  if (!cleaned) return fallback
+  if (WINDOWS_RESERVED_NAME_RE.test(cleaned)) {
+    cleaned = `_${cleaned}`
+  }
+  return cleaned
 }
 
 /**
@@ -168,7 +175,7 @@ export interface BatchExportSummary {
 export async function exportBatchZip(options: BatchExportOptions): Promise<BatchExportSummary> {
   const { items, config, format, scale, onProgress, signal } = options
   const zip = new JSZip()
-  const usedNames = new Map<string, number>()
+  const usedLowerNames = new Set<string>()
   const failedItems: Array<{ code: string; error: string }> = []
 
   const total = items.length
@@ -190,9 +197,13 @@ export async function exportBatchZip(options: BatchExportOptions): Promise<Batch
     }
 
     const rawBase = sanitizeFileName(item.label || item.code, `item_${i + 1}`)
-    const duplicateCount = usedNames.get(rawBase) ?? 0
-    usedNames.set(rawBase, duplicateCount + 1)
-    const uniqueBase = duplicateCount === 0 ? rawBase : `${rawBase}_${duplicateCount + 1}`
+    let uniqueBase = rawBase
+    let suffix = 2
+    while (usedLowerNames.has(uniqueBase.toLowerCase())) {
+      uniqueBase = `${rawBase}_${suffix}`
+      suffix++
+    }
+    usedLowerNames.add(uniqueBase.toLowerCase())
 
     if (format === 'jpg') {
       const jpgBg = config.transparentBg ? '#ffffff' : config.bgColor

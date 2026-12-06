@@ -25,10 +25,17 @@ interface SessionPayload {
   nonce: string
 }
 
+function applySecurityHeaders(headers: Headers): void {
+  headers.set('X-Content-Type-Options', 'nosniff')
+  headers.set('X-Frame-Options', 'DENY')
+  headers.set('Referrer-Policy', 'no-referrer')
+}
+
 function jsonResponse(data: unknown, status = 200, extraHeaders: HeadersInit = {}): Response {
   const headers = new Headers(extraHeaders)
   headers.set('Content-Type', 'application/json; charset=utf-8')
   headers.set('Cache-Control', 'no-store')
+  applySecurityHeaders(headers)
   return new Response(JSON.stringify(data), { status, headers })
 }
 
@@ -131,7 +138,11 @@ function readCookie(request: Request, name: string): string | null {
     if (eqIdx === -1) continue
     const k = pair.slice(0, eqIdx).trim()
     if (k === name) {
-      return decodeURIComponent(pair.slice(eqIdx + 1).trim())
+      try {
+        return decodeURIComponent(pair.slice(eqIdx + 1).trim())
+      } catch {
+        return null
+      }
     }
   }
   return null
@@ -186,10 +197,8 @@ async function readBoundedJson<T>(request: Request): Promise<{ ok: true; data: T
 }
 
 async function getRateLimitKey(request: Request): Promise<string> {
-  const ip =
-    request.headers.get('CF-Connecting-IP') ||
-    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
-    'local'
+  // Trust only Cloudflare's edge-set CF-Connecting-IP; do not trust spoofable X-Forwarded-For
+  const ip = request.headers.get('CF-Connecting-IP')?.trim() || 'local'
   const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`liteqr-rl:${ip}`))
   const hex = Array.from(new Uint8Array(hashBuf).slice(0, 8))
     .map((b) => b.toString(16).padStart(2, '0'))
@@ -197,10 +206,21 @@ async function getRateLimitKey(request: Request): Promise<string> {
   return `liteqr:rl:${hex}`
 }
 
+function isSameOriginAllowed(request: Request, url: URL): boolean {
+  const origin = request.headers.get('Origin')
+  if (!origin) return true
+  return origin === url.origin
+}
+
 async function handleApiRequest(request: Request, env: Env, url: URL): Promise<Response> {
   const { pathname } = url
   const method = request.method.toUpperCase()
   const configured = Boolean(env.ACCESS_PASSWORD && env.ACCESS_PASSWORD.trim().length > 0)
+
+  // Enforce same-origin check on state-changing requests (defense-in-depth against CSRF)
+  if (method !== 'GET' && method !== 'HEAD' && !isSameOriginAllowed(request, url)) {
+    return jsonResponse({ error: '禁止跨站请求' }, 403)
+  }
 
   // GET /api/auth/status
   if (pathname === '/api/auth/status' && method === 'GET') {
@@ -408,7 +428,14 @@ export default {
     }
 
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request)
+      const assetResponse = await env.ASSETS.fetch(request)
+      const headers = new Headers(assetResponse.headers)
+      applySecurityHeaders(headers)
+      return new Response(assetResponse.body, {
+        status: assetResponse.status,
+        statusText: assetResponse.statusText,
+        headers,
+      })
     }
 
     return new Response('Not Found', { status: 404 })

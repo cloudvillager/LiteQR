@@ -10,7 +10,7 @@ import SaveTemplateModal from '@/components/SaveTemplateModal.vue'
 import DedupeConfirmModal, { type DuplicateGroup } from '@/components/DedupeConfirmModal.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import LoginView from '@/components/LoginView.vue'
-import { useTemplates } from '@/composables/useTemplates'
+import { MAX_CUSTOM_TEMPLATES, useTemplates } from '@/composables/useTemplates'
 import { fetchAuthStatus, loginWithPassword, logoutSession } from '@/core/cloudApi'
 import { renderLabelSvg } from '@/core/svgRenderer'
 import { verifyLabelSvg } from '@/core/verifier'
@@ -129,6 +129,12 @@ let exportAbortController: AbortController | null = null
 // Batch verification state
 const isBatchVerifying = ref(false)
 const batchVerifyProgress = ref({ completed: 0, total: 0 })
+let batchVerifyRunSeq = 0
+
+function cancelActiveBatchVerify() {
+  batchVerifyRunSeq++
+  isBatchVerifying.value = false
+}
 
 // Single / active item live verification
 const autoVerify = ref(savedWorkspace.autoVerify ?? true)
@@ -381,6 +387,10 @@ function handleConfirmSaveTemplate(payload: {
   setAsDefault: boolean
 }) {
   const saved = saveAsNewTemplate(payload.name, effectiveCode.value || 'A-01-05', payload.description)
+  if (!saved) {
+    showToast(`自定义模板已达上限（最多 ${MAX_CUSTOM_TEMPLATES} 个）`, 'error')
+    return
+  }
   if (payload.setAsDefault) {
     setAsDefaultTemplate(saved.id)
   }
@@ -403,6 +413,8 @@ function handleDuplicateTemplate(id: string) {
   const copy = duplicateTemplate(id)
   if (copy) {
     showToast(`已复制为「${copy.name}」`)
+  } else if (customTemplates.value.length >= MAX_CUSTOM_TEMPLATES) {
+    showToast(`自定义模板已达上限（最多 ${MAX_CUSTOM_TEMPLATES} 个）`, 'error')
   }
 }
 
@@ -450,6 +462,11 @@ function handleImportTemplatesJson(fileText: string) {
   const res = importTemplatesJson(fileText)
   if (res.error) {
     showToast(res.error, 'error')
+  } else if (res.truncatedCount && res.truncatedCount > 0) {
+    showToast(
+      `已导入 ${res.importedCount} 个模板（超出上限 ${MAX_CUSTOM_TEMPLATES}，已忽略 ${res.truncatedCount} 个）`,
+      'info',
+    )
   } else {
     showToast(`成功导入 ${res.importedCount} 个模板`)
   }
@@ -509,12 +526,14 @@ async function handleCopyPng() {
 
 // Batch handlers
 function handleReplaceBatchItems(items: BatchItem[]) {
+  cancelActiveBatchVerify()
   batchItems.value = items
   selectedBatchId.value = items[0]?.id ?? null
   showToast(`已生成 ${items.length} 条编码`)
 }
 
 function handleAppendBatchItems(items: BatchItem[]) {
+  cancelActiveBatchVerify()
   batchItems.value = [...batchItems.value, ...items]
   if (!selectedBatchId.value && batchItems.value.length > 0) {
     selectedBatchId.value = batchItems.value[0].id
@@ -523,6 +542,7 @@ function handleAppendBatchItems(items: BatchItem[]) {
 }
 
 function handleRemoveBatchItem(id: string) {
+  cancelActiveBatchVerify()
   const idx = batchItems.value.findIndex((i) => i.id === id)
   if (idx === -1) return
   batchItems.value.splice(idx, 1)
@@ -531,11 +551,15 @@ function handleRemoveBatchItem(id: string) {
   }
 }
 
+function getBatchDedupeKey(item: BatchItem): string {
+  return `${item.code}\0${item.label}\0${item.subtitle || ''}`
+}
+
 function handleDedupeBatchItems() {
   const groupMap = new Map<string, DuplicateGroup>()
 
   batchItems.value.forEach((item, index) => {
-    const key = `${item.code}\0${item.label}`
+    const key = getBatchDedupeKey(item)
     const existing = groupMap.get(key)
     if (existing) {
       existing.rows.push(index + 1)
@@ -545,6 +569,7 @@ function handleDedupeBatchItems() {
         key,
         code: item.code,
         label: item.label,
+        subtitle: item.subtitle,
         rows: [index + 1],
         removeCount: 0,
       })
@@ -562,10 +587,11 @@ function handleDedupeBatchItems() {
 }
 
 function handleConfirmDedupe() {
+  cancelActiveBatchVerify()
   const seen = new Set<string>()
   const before = batchItems.value.length
   batchItems.value = batchItems.value.filter((item) => {
-    const key = `${item.code}\0${item.label}`
+    const key = getBatchDedupeKey(item)
     if (seen.has(key)) return false
     seen.add(key)
     return true
@@ -588,6 +614,7 @@ function handleRequestClearBatchItems() {
 }
 
 function handleConfirmClearBatchItems() {
+  cancelActiveBatchVerify()
   clearBatchConfirmOpen.value = false
   batchItems.value = []
   selectedBatchId.value = null
@@ -596,15 +623,19 @@ function handleConfirmClearBatchItems() {
 
 async function handleBatchVerify() {
   if (isBatchVerifying.value || batchItems.value.length === 0) return
+  const runId = ++batchVerifyRunSeq
   isBatchVerifying.value = true
-  const total = batchItems.value.length
+  const snapshot = [...batchItems.value]
+  const total = snapshot.length
   batchVerifyProgress.value = { completed: 0, total }
 
   let passCount = 0
   let failCount = 0
 
-  for (let i = 0; i < batchItems.value.length; i++) {
-    const item = batchItems.value[i]
+  for (let i = 0; i < snapshot.length; i++) {
+    if (runId !== batchVerifyRunSeq) return
+
+    const item = snapshot[i]
     item.verifyStatus = 'checking'
 
     const rendered = renderLabelSvg(
@@ -614,6 +645,7 @@ async function handleBatchVerify() {
       item.subtitle || '',
     )
     if (rendered.error || !rendered.svg) {
+      if (runId !== batchVerifyRunSeq) return
       item.verifyStatus = 'fail'
       item.verifyError = rendered.error || '渲染失败'
       failCount++
@@ -626,6 +658,7 @@ async function handleBatchVerify() {
         currentConfig.value.codeType,
         currentConfig.value.barcodeFormat,
       )
+      if (runId !== batchVerifyRunSeq) return
       item.verifyStatus = result.status
       item.verifiedText = result.decodedText
       item.verifyError = result.status === 'pass' ? undefined : result.message
@@ -639,6 +672,7 @@ async function handleBatchVerify() {
     }
   }
 
+  if (runId !== batchVerifyRunSeq) return
   isBatchVerifying.value = false
   if (failCount === 0) {
     showToast(`批量校验完成：全部 ${passCount} 条可准确识别`)

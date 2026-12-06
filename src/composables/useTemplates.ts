@@ -7,6 +7,7 @@ const STORAGE_KEY_TEMPLATES = 'liteqr.customTemplates.v1'
 const STORAGE_KEY_DEFAULT_ID = 'liteqr.defaultTemplateId.v1'
 const STORAGE_KEY_HIDDEN_BUILTINS = 'liteqr.hiddenBuiltins.v1'
 const STORAGE_KEY_EDITOR_DRAFT = 'liteqr.editorDraft.v1'
+export const MAX_CUSTOM_TEMPLATES = 200
 
 interface EditorDraft {
   activeTemplateId: string
@@ -314,7 +315,8 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
     }
   }
 
-  function saveAsNewTemplate(name: string, sampleCode: string, description = ''): LabelTemplate {
+  function saveAsNewTemplate(name: string, sampleCode: string, description = ''): LabelTemplate | null {
+    if (customTemplates.value.length >= MAX_CUSTOM_TEMPLATES) return null
     const now = Date.now()
     const newTemplate: LabelTemplate = {
       schemaVersion: 1,
@@ -359,6 +361,7 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
   }
 
   function duplicateTemplate(templateId: string): LabelTemplate | null {
+    if (customTemplates.value.length >= MAX_CUSTOM_TEMPLATES) return null
     const source = allTemplates.value.find((t) => t.id === templateId)
     if (!source) return null
     const now = Date.now()
@@ -431,8 +434,20 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
     return JSON.stringify(payload, null, 2)
   }
 
-  function importTemplatesJson(jsonText: string): { importedCount: number; error?: string } {
+  function importTemplatesJson(jsonText: string): {
+    importedCount: number
+    truncatedCount?: number
+    error?: string
+  } {
     try {
+      const remainingSlots = MAX_CUSTOM_TEMPLATES - customTemplates.value.length
+      if (remainingSlots <= 0) {
+        return {
+          importedCount: 0,
+          error: `自定义模板已达上限（最多 ${MAX_CUSTOM_TEMPLATES} 个），请先删除部分旧模板`,
+        }
+      }
+
       const parsed = JSON.parse(jsonText) as Partial<TemplateExportPayload> | LabelTemplate[]
       const rawList = Array.isArray(parsed) ? parsed : parsed?.templates
       if (!Array.isArray(rawList) || rawList.length === 0) {
@@ -446,10 +461,13 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
         validIncoming.push({
           schemaVersion: 1,
           id: `custom-imp-${now}-${index}-${Math.random().toString(36).slice(2, 6)}`,
-          name: item.name.trim() || `导入模板 ${index + 1}`,
-          description: item.description,
+          name: item.name.trim().slice(0, 60) || `导入模板 ${index + 1}`,
+          description: typeof item.description === 'string' ? item.description.trim().slice(0, 120) : undefined,
           builtin: false,
-          sampleCode: typeof item.sampleCode === 'string' && item.sampleCode ? item.sampleCode : 'A-01-05',
+          sampleCode:
+            typeof item.sampleCode === 'string' && item.sampleCode.trim()
+              ? item.sampleCode.trim().slice(0, 200)
+              : 'A-01-05',
           createdAt: now,
           updatedAt: now,
           config: createBaseConfig(item.config),
@@ -460,9 +478,12 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
         return { importedCount: 0, error: '模板格式无效，未能导入任何模板' }
       }
 
-      customTemplates.value = [...validIncoming, ...customTemplates.value]
-      selectTemplate(validIncoming[0].id)
-      return { importedCount: validIncoming.length }
+      const accepted = validIncoming.slice(0, remainingSlots)
+      const truncatedCount = validIncoming.length - accepted.length
+
+      customTemplates.value = [...accepted, ...customTemplates.value]
+      selectTemplate(accepted[0].id)
+      return { importedCount: accepted.length, truncatedCount }
     } catch {
       return { importedCount: 0, error: 'JSON 解析失败，请确认导入的是 LiteQR 模板文件' }
     }

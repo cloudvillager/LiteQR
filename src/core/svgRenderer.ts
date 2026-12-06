@@ -77,6 +77,11 @@ function measureTextVisualBox(
   }
 }
 
+function safeAttrNum(value: unknown, fallback = 0): number {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : fallback
+}
+
 function escapeXml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -361,23 +366,24 @@ export function renderLabelSvg(
 
   // Optional outer frame rect around the code
   let frameSvg = ''
-  if (config.frameEnabled && config.frameWidth > 0) {
-    const halfStroke = config.frameWidth / 2
+  const frameWidth = Math.max(0, safeAttrNum(config.frameWidth, 0))
+  if (config.frameEnabled && frameWidth > 0) {
+    const halfStroke = frameWidth / 2
     const rectX = finalCodeBoxX + halfStroke
     const rectY = finalCodeBoxY + halfStroke
-    const rectW = Math.max(1, codeBoxWidth - config.frameWidth)
-    const rectH = Math.max(1, codeBoxHeight - config.frameWidth)
+    const rectW = Math.max(1, codeBoxWidth - frameWidth)
+    const rectH = Math.max(1, codeBoxHeight - frameWidth)
     const maxRadius = Math.min(rectW, rectH) / 2
-    const rx = Math.min(Math.max(0, config.frameRadius), maxRadius)
+    const rx = Math.min(Math.max(0, safeAttrNum(config.frameRadius, 0)), maxRadius)
 
-    frameSvg = `<rect x="${rectX.toFixed(2)}" y="${rectY.toFixed(2)}" width="${rectW.toFixed(2)}" height="${rectH.toFixed(2)}" rx="${rx.toFixed(2)}" ry="${rx.toFixed(2)}" fill="none" stroke="${escapeXml(config.frameColor)}" stroke-width="${config.frameWidth}"/>`
+    frameSvg = `<rect x="${rectX.toFixed(2)}" y="${rectY.toFixed(2)}" width="${rectW.toFixed(2)}" height="${rectH.toFixed(2)}" rx="${rx.toFixed(2)}" ry="${rx.toFixed(2)}" fill="none" stroke="${escapeXml(config.frameColor)}" stroke-width="${frameWidth.toFixed(2)}"/>`
   }
 
   // Text elements (main line + optional subtitle) using optical visual center baselines
   let textSvg = ''
   if (showText) {
-    const blockLeftX = originX + textAreaX + config.textOffsetX
-    const blockTopY = originY + textAreaY + config.textOffsetY
+    const blockLeftX = originX + textAreaX + safeAttrNum(config.textOffsetX, 0)
+    const blockTopY = originY + textAreaY + safeAttrNum(config.textOffsetY, 0)
 
     const alignLineX = (lineWidth: number): number => {
       if (isHorizontal) {
@@ -400,9 +406,12 @@ export function renderLabelSvg(
       const x = alignLineX(mainBox.width)
       const centerY = mainTopY + mainBox.height / 2
       const baselineY = centerY + (mainBox.ascent - mainBox.descent) / 2
-      const lsAttr = config.letterSpacing !== 0 ? ` letter-spacing="${config.letterSpacing}"` : ''
+      const mainSize = Math.max(8, safeAttrNum(config.fontSize, 96))
+      const mainWeight = Math.round(safeAttrNum(config.fontWeight, 700))
+      const mainLs = safeAttrNum(config.letterSpacing, 0)
+      const lsAttr = mainLs !== 0 ? ` letter-spacing="${mainLs.toFixed(2)}"` : ''
       textParts.push(
-        `<text x="${x.toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${escapeXml(config.textColor)}" font-family="${escapeXml(config.fontFamily)}" font-size="${config.fontSize}" font-weight="${config.fontWeight}"${lsAttr}>${escapeXml(finalText)}</text>`,
+        `<text x="${x.toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${escapeXml(config.textColor)}" font-family="${escapeXml(config.fontFamily)}" font-size="${mainSize.toFixed(2)}" font-weight="${mainWeight}"${lsAttr}>${escapeXml(finalText)}</text>`,
       )
     }
 
@@ -410,12 +419,12 @@ export function renderLabelSvg(
       const x = alignLineX(subBox.width)
       const centerY = subTopY + subBox.height / 2
       const baselineY = centerY + (subBox.ascent - subBox.descent) / 2
-      const lsAttr =
-        config.subtitleLetterSpacing !== 0
-          ? ` letter-spacing="${config.subtitleLetterSpacing}"`
-          : ''
+      const subSize = Math.max(8, safeAttrNum(config.subtitleFontSize, 28))
+      const subWeight = Math.round(safeAttrNum(config.subtitleFontWeight, 500))
+      const subLs = safeAttrNum(config.subtitleLetterSpacing, 0)
+      const lsAttr = subLs !== 0 ? ` letter-spacing="${subLs.toFixed(2)}"` : ''
       textParts.push(
-        `<text x="${x.toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${escapeXml(config.subtitleColor)}" font-family="${escapeXml(config.fontFamily)}" font-size="${config.subtitleFontSize}" font-weight="${config.subtitleFontWeight}"${lsAttr}>${escapeXml(finalSubtitle)}</text>`,
+        `<text x="${x.toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${escapeXml(config.subtitleColor)}" font-family="${escapeXml(config.fontFamily)}" font-size="${subSize.toFixed(2)}" font-weight="${subWeight}"${lsAttr}>${escapeXml(finalSubtitle)}</text>`,
       )
     }
 

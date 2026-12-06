@@ -1,4 +1,56 @@
-import type { LabelStyleConfig, LabelTemplate } from '@/types/template'
+import type {
+  BarcodeFormat,
+  CodeType,
+  FontWeight,
+  LabelStyleConfig,
+  LabelTemplate,
+  QrErrorCorrection,
+  SubtitlePosition,
+  TextAlign,
+  TextPosition,
+} from '@/types/template'
+
+const VALID_CODE_TYPES = new Set<CodeType>(['qr', 'barcode'])
+const VALID_QR_LEVELS = new Set<QrErrorCorrection>(['L', 'M', 'Q', 'H'])
+const VALID_BARCODE_FORMATS = new Set<BarcodeFormat>([
+  'CODE128',
+  'CODE39',
+  'EAN13',
+  'EAN8',
+  'UPC',
+  'ITF14',
+])
+const VALID_TEXT_POSITIONS = new Set<TextPosition>(['right', 'bottom', 'left', 'top', 'none'])
+const VALID_TEXT_ALIGNS = new Set<TextAlign>(['start', 'center', 'end'])
+const VALID_FONT_WEIGHTS = new Set<FontWeight>([400, 500, 600, 700, 800])
+const VALID_SUBTITLE_POSITIONS = new Set<SubtitlePosition>(['below', 'above'])
+const SAFE_COLOR_RE = /^(#[0-9a-fA-F]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(0|1|0?\.\d+)\s*\)|transparent)$/
+
+function safeNum(val: unknown, fallback: number, min: number, max: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback
+  return Math.min(max, Math.max(min, val))
+}
+
+function safeBool(val: unknown, fallback: boolean): boolean {
+  return typeof val === 'boolean' ? val : fallback
+}
+
+function safeColor(val: unknown, fallback: string): string {
+  if (typeof val !== 'string') return fallback
+  const trimmed = val.trim()
+  return SAFE_COLOR_RE.test(trimmed) ? trimmed : fallback
+}
+
+function safeEnum<T extends string | number>(val: unknown, allowed: Set<T>, fallback: T): T {
+  return allowed.has(val as T) ? (val as T) : fallback
+}
+
+function safeFontFamily(val: unknown, fallback: string): string {
+  if (typeof val !== 'string') return fallback
+  const trimmed = val.trim()
+  if (!trimmed || trimmed.length > 200 || /[<>`{}]/.test(trimmed)) return fallback
+  return trimmed
+}
 
 export const FONT_OPTIONS = [
   {
@@ -33,56 +85,57 @@ export const BARCODE_FORMAT_OPTIONS = [
 ] as const
 
 export function createBaseConfig(overrides: Partial<LabelStyleConfig> = {}): LabelStyleConfig {
+  const o = (overrides && typeof overrides === 'object' ? overrides : {}) as Partial<LabelStyleConfig>
   return {
-    codeType: 'qr',
+    codeType: safeEnum(o.codeType, VALID_CODE_TYPES, 'qr'),
 
-    qrSize: 164,
-    qrErrorCorrection: 'M',
-    qrQuietZone: 0,
+    qrSize: safeNum(o.qrSize, 164, 48, 600),
+    qrErrorCorrection: safeEnum(o.qrErrorCorrection, VALID_QR_LEVELS, 'M'),
+    qrQuietZone: safeNum(o.qrQuietZone, 0, 0, 12),
 
-    barcodeFormat: 'CODE128',
-    barcodeWidth: 2.2,
-    barcodeHeight: 84,
-    barcodeQuietZone: 10,
+    barcodeFormat: safeEnum(o.barcodeFormat, VALID_BARCODE_FORMATS, 'CODE128'),
+    barcodeWidth: safeNum(o.barcodeWidth, 2.2, 0.5, 10),
+    barcodeHeight: safeNum(o.barcodeHeight, 84, 20, 400),
+    barcodeQuietZone: safeNum(o.barcodeQuietZone, 10, 0, 64),
 
-    fgColor: '#000000',
-    bgColor: '#ffffff',
-    transparentBg: false,
+    fgColor: safeColor(o.fgColor, '#000000'),
+    bgColor: safeColor(o.bgColor, '#ffffff'),
+    transparentBg: safeBool(o.transparentBg, false),
 
-    frameEnabled: true,
-    frameColor: '#000000',
-    frameWidth: 4,
-    frameRadius: 16,
-    framePadding: 11,
+    frameEnabled: safeBool(o.frameEnabled, true),
+    frameColor: safeColor(o.frameColor, '#000000'),
+    frameWidth: safeNum(o.frameWidth, 4, 0, 24),
+    frameRadius: safeNum(o.frameRadius, 16, 0, 100),
+    framePadding: safeNum(o.framePadding, 11, 0, 80),
 
-    textPosition: 'right',
-    textAlign: 'center',
-    textGap: 36,
-    textOffsetX: 0,
-    textOffsetY: 0,
-    textColor: '#000000',
-    fontFamily: FONT_OPTIONS[0].value,
-    fontSize: 96,
-    fontWeight: 700,
-    letterSpacing: 1,
+    textPosition: safeEnum(o.textPosition, VALID_TEXT_POSITIONS, 'right'),
+    textAlign: safeEnum(o.textAlign, VALID_TEXT_ALIGNS, 'center'),
+    textGap: safeNum(o.textGap, 36, 0, 240),
+    textOffsetX: safeNum(o.textOffsetX, 0, -200, 200),
+    textOffsetY: safeNum(o.textOffsetY, 0, -200, 200),
+    textColor: safeColor(o.textColor, '#000000'),
+    fontFamily: safeFontFamily(o.fontFamily, FONT_OPTIONS[0].value),
+    fontSize: safeNum(o.fontSize, 96, 8, 240),
+    fontWeight: safeEnum(o.fontWeight, VALID_FONT_WEIGHTS, 700),
+    letterSpacing: safeNum(o.letterSpacing, 1, -10, 40),
 
-    subtitleEnabled: false,
-    subtitleDefaultText: '',
-    subtitlePosition: 'below',
-    subtitleGap: 10,
-    subtitleFontSize: 28,
-    subtitleFontWeight: 500,
-    subtitleColor: '#475569',
-    subtitleLetterSpacing: 0.5,
+    subtitleEnabled: safeBool(o.subtitleEnabled, false),
+    subtitleDefaultText:
+      typeof o.subtitleDefaultText === 'string' ? o.subtitleDefaultText.slice(0, 200) : '',
+    subtitlePosition: safeEnum(o.subtitlePosition, VALID_SUBTITLE_POSITIONS, 'below'),
+    subtitleGap: safeNum(o.subtitleGap, 10, 0, 120),
+    subtitleFontSize: safeNum(o.subtitleFontSize, 28, 8, 160),
+    subtitleFontWeight: safeEnum(o.subtitleFontWeight, VALID_FONT_WEIGHTS, 500),
+    subtitleColor: safeColor(o.subtitleColor, '#475569'),
+    subtitleLetterSpacing: safeNum(o.subtitleLetterSpacing, 0.5, -10, 40),
 
-    canvasPaddingX: 16,
-    canvasPaddingY: 14,
-    fixedCanvasEnabled: false,
-    fixedCanvasWidth: 640,
-    fixedCanvasHeight: 240,
+    canvasPaddingX: safeNum(o.canvasPaddingX, 16, 0, 200),
+    canvasPaddingY: safeNum(o.canvasPaddingY, 14, 0, 200),
+    fixedCanvasEnabled: safeBool(o.fixedCanvasEnabled, false),
+    fixedCanvasWidth: safeNum(o.fixedCanvasWidth, 640, 60, 4000),
+    fixedCanvasHeight: safeNum(o.fixedCanvasHeight, 240, 60, 4000),
 
-    exportScale: 2,
-    ...overrides,
+    exportScale: safeNum(o.exportScale, 2, 1, 4),
   }
 }
 
