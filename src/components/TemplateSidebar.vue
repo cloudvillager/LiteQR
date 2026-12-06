@@ -5,6 +5,7 @@ import {
   Download,
   Pencil,
   Plus,
+  RotateCcw,
   Star,
   Trash2,
   Upload,
@@ -16,6 +17,7 @@ import type { LabelTemplate } from '@/types/template'
 
 defineProps<{
   builtinTemplates: LabelTemplate[]
+  hiddenBuiltinCount: number
   customTemplates: LabelTemplate[]
   activeTemplateId: string
   defaultTemplateId: string
@@ -27,6 +29,7 @@ const emit = defineEmits<{
   (e: 'duplicate', id: string): void
   (e: 'rename', id: string, name: string): void
   (e: 'delete', id: string): void
+  (e: 'restore-builtins'): void
   (e: 'set-default', id: string): void
   (e: 'export-json'): void
   (e: 'import-json', fileText: string): void
@@ -246,14 +249,23 @@ function handleFileChange(event: Event) {
       </section>
 
       <!-- Built-in Templates -->
-      <section>
+      <section v-if="builtinTemplates.length > 0 || hiddenBuiltinCount > 0">
         <div class="mb-2 flex items-center justify-between px-0.5">
           <h3 class="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
             内置预设 ({{ builtinTemplates.length }})
           </h3>
+          <button
+            v-if="hiddenBuiltinCount > 0"
+            type="button"
+            class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 transition hover:bg-indigo-50"
+            @click="emit('restore-builtins')"
+          >
+            <RotateCcw class="h-3 w-3" />
+            <span>恢复已删 ({{ hiddenBuiltinCount }})</span>
+          </button>
         </div>
 
-        <div class="space-y-2.5">
+        <div v-if="builtinTemplates.length > 0" class="space-y-2.5">
           <div
             v-for="tpl in builtinTemplates"
             :key="tpl.id"
@@ -317,6 +329,14 @@ function handleFileChange(event: Event) {
                 @click="emit('duplicate', tpl.id)"
               >
                 <Copy class="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="删除此预设模板"
+                class="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                @click="emit('delete', tpl.id)"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
               </button>
             </div>
           </div>

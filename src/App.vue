@@ -7,6 +7,8 @@ import PreviewCanvas from '@/components/PreviewCanvas.vue'
 import PropertiesPanel from '@/components/PropertiesPanel.vue'
 import BatchPanel from '@/components/BatchPanel.vue'
 import SaveTemplateModal from '@/components/SaveTemplateModal.vue'
+import DedupeConfirmModal, { type DuplicateGroup } from '@/components/DedupeConfirmModal.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import LoginView from '@/components/LoginView.vue'
 import { useTemplates } from '@/composables/useTemplates'
 import { fetchAuthStatus, loginWithPassword, logoutSession } from '@/core/cloudApi'
@@ -21,7 +23,7 @@ import {
   type ExportFormat,
 } from '@/core/exporter'
 import { expandSequencePattern } from '@/core/sequence'
-import type { BatchItem, VerifyResult } from '@/types/template'
+import type { BatchItem, LabelTemplate, VerifyResult } from '@/types/template'
 
 // Auth gate state (Mode A: full-site gate when Cloudflare Worker API is active)
 const authChecking = ref(true)
@@ -33,7 +35,9 @@ const loginSubmitting = ref(false)
 const loginError = ref('')
 
 const {
+  allTemplates,
   builtinTemplates,
+  hiddenBuiltinCount,
   customTemplates,
   activeTemplateId,
   activeTemplate,
@@ -52,6 +56,7 @@ const {
   renameTemplate,
   duplicateTemplate,
   deleteTemplate,
+  restoreBuiltinTemplates,
   setAsDefaultTemplate,
   exportTemplatesJson,
   importTemplatesJson,
@@ -65,6 +70,29 @@ const {
 // Mode & Sidebar tabs
 const mode = ref<'single' | 'batch'>('single')
 const batchLeftTab = ref<'batch' | 'templates'>('batch')
+const leftSidebarWidth = ref(288)
+const isResizingSidebar = ref(false)
+
+function startSidebarResize(event: MouseEvent) {
+  event.preventDefault()
+  isResizingSidebar.value = true
+  const startX = event.clientX
+  const startWidth = leftSidebarWidth.value
+
+  const handleMouseMove = (moveEvent: MouseEvent) => {
+    const nextWidth = Math.min(560, Math.max(240, startWidth + (moveEvent.clientX - startX)))
+    leftSidebarWidth.value = nextWidth
+  }
+
+  const handleMouseUp = () => {
+    isResizingSidebar.value = false
+    window.removeEventListener('mousemove', handleMouseMove)
+    window.removeEventListener('mouseup', handleMouseUp)
+  }
+
+  window.addEventListener('mousemove', handleMouseMove)
+  window.addEventListener('mouseup', handleMouseUp)
+}
 
 // Single mode state
 const singleCode = ref('A-01-05')
@@ -93,6 +121,12 @@ let verifyRunSeq = 0
 
 // Modal & feedback toast
 const saveModalOpen = ref(false)
+const pendingDeleteTemplate = ref<LabelTemplate | null>(null)
+const dedupeModalOpen = ref(false)
+const dedupeGroups = ref<DuplicateGroup[]>([])
+const dedupeTotalRemoveCount = computed(() =>
+  dedupeGroups.value.reduce((sum, g) => sum + g.removeCount, 0),
+)
 const copiedFeedback = ref(false)
 const toast = ref<{ message: string; type: 'success' | 'error' | 'info' } | null>(null)
 let toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -316,10 +350,24 @@ function handleRenameTemplate(id: string, newName: string) {
   }
 }
 
-function handleDeleteTemplate(id: string) {
-  if (deleteTemplate(id)) {
-    showToast('模板已删除', 'info')
+function handleRequestDeleteTemplate(id: string) {
+  const found = allTemplates.value.find((t) => t.id === id)
+  if (!found) return
+  pendingDeleteTemplate.value = found
+}
+
+function handleConfirmDeleteTemplate() {
+  const target = pendingDeleteTemplate.value
+  pendingDeleteTemplate.value = null
+  if (!target) return
+  if (deleteTemplate(target.id)) {
+    showToast(`已删除模板「${target.name}」`, 'info')
   }
+}
+
+function handleRestoreBuiltinTemplates() {
+  restoreBuiltinTemplates()
+  showToast('已恢复全部内置预设模板')
 }
 
 function handleSetDefaultTemplate(id: string) {
@@ -422,6 +470,36 @@ function handleRemoveBatchItem(id: string) {
 }
 
 function handleDedupeBatchItems() {
+  const groupMap = new Map<string, DuplicateGroup>()
+
+  batchItems.value.forEach((item, index) => {
+    const key = `${item.code}\0${item.label}`
+    const existing = groupMap.get(key)
+    if (existing) {
+      existing.rows.push(index + 1)
+      existing.removeCount++
+    } else {
+      groupMap.set(key, {
+        key,
+        code: item.code,
+        label: item.label,
+        rows: [index + 1],
+        removeCount: 0,
+      })
+    }
+  })
+
+  const duplicates = Array.from(groupMap.values()).filter((g) => g.removeCount > 0)
+  if (duplicates.length === 0) {
+    showToast('列表中没有重复编码', 'info')
+    return
+  }
+
+  dedupeGroups.value = duplicates
+  dedupeModalOpen.value = true
+}
+
+function handleConfirmDedupe() {
   const seen = new Set<string>()
   const before = batchItems.value.length
   batchItems.value = batchItems.value.filter((item) => {
@@ -430,8 +508,16 @@ function handleDedupeBatchItems() {
     seen.add(key)
     return true
   })
+  if (
+    selectedBatchId.value &&
+    !batchItems.value.some((item) => item.id === selectedBatchId.value)
+  ) {
+    selectedBatchId.value = batchItems.value[0]?.id ?? null
+  }
   const removed = before - batchItems.value.length
-  showToast(removed > 0 ? `已去除 ${removed} 条重复编码` : '列表中没有重复项', 'info')
+  dedupeModalOpen.value = false
+  dedupeGroups.value = []
+  showToast(`已去除 ${removed} 条重复编码`)
 }
 
 function handleClearBatchItems() {
@@ -555,7 +641,6 @@ function handleCancelBatchExport() {
       :batch-count="batchItems.length"
       :active-template="activeTemplate"
       :has-unsaved-changes="hasUnsavedChanges"
-      :can-export="Boolean(renderResult.svg && !renderResult.error)"
       :is-exporting-zip="isExportingZip"
       :cloud-mode="authMode === 'cloud'"
       :sync-status="syncStatus"
@@ -563,8 +648,6 @@ function handleCancelBatchExport() {
       @save-new-template="saveModalOpen = true"
       @update-template="handleUpdateActiveTemplate"
       @reset-template="handleResetTemplate"
-      @export-png="handleExportPng"
-      @export-jpg="handleExportJpg"
       @export-batch-zip="handleStartBatchExport"
       @retry-sync="handleRetrySync"
       @logout="handleLogout"
@@ -573,7 +656,17 @@ function handleCancelBatchExport() {
     <!-- Main 3-column Workspace -->
     <div class="flex min-h-0 flex-1 overflow-hidden">
       <!-- Left Panel: Templates (single mode) OR Batch / Templates switcher (batch mode) -->
-      <aside class="flex h-full w-72 shrink-0 flex-col border-r border-slate-200 bg-white">
+      <aside
+        class="relative flex h-full shrink-0 flex-col border-r border-slate-200 bg-white"
+        :style="{ width: `${leftSidebarWidth}px` }"
+      >
+        <!-- Drag handle to resize sidebar width -->
+        <div
+          title="左右拖动调整面板宽度"
+          class="absolute top-0 -right-1 z-20 h-full w-2 cursor-col-resize transition hover:bg-indigo-400/40"
+          :class="{ 'bg-indigo-500/50': isResizingSidebar }"
+          @mousedown="startSidebarResize"
+        />
         <div
           v-if="mode === 'batch'"
           class="grid grid-cols-2 border-b border-slate-200 bg-slate-50/70 p-1.5"
@@ -638,6 +731,7 @@ function handleCancelBatchExport() {
           <TemplateSidebar
             v-else
             :builtin-templates="builtinTemplates"
+            :hidden-builtin-count="hiddenBuiltinCount"
             :custom-templates="customTemplates"
             :active-template-id="activeTemplateId"
             :default-template-id="defaultTemplateId"
@@ -645,7 +739,8 @@ function handleCancelBatchExport() {
             @save-new="saveModalOpen = true"
             @duplicate="handleDuplicateTemplate"
             @rename="handleRenameTemplate"
-            @delete="handleDeleteTemplate"
+            @delete="handleRequestDeleteTemplate"
+            @restore-builtins="handleRestoreBuiltinTemplates"
             @set-default="handleSetDefaultTemplate"
             @export-json="handleExportTemplatesJson"
             @import-json="handleImportTemplatesJson"
@@ -691,18 +786,41 @@ function handleCancelBatchExport() {
       @confirm="handleConfirmSaveTemplate"
     />
 
-    <!-- Toast Notification -->
+    <!-- Delete Template Confirm Modal -->
+    <ConfirmDialog
+      :open="Boolean(pendingDeleteTemplate)"
+      :title="pendingDeleteTemplate?.builtin ? '确认删除预设模板' : '确认删除模板'"
+      :message="
+        pendingDeleteTemplate?.builtin
+          ? `确定要删除内置预设「${pendingDeleteTemplate.name}」吗？后续可随时点击「恢复已删」找回。`
+          : `确定要删除自定义模板「${pendingDeleteTemplate?.name || ''}」吗？删除后将无法恢复。`
+      "
+      confirm-text="确认删除"
+      @close="pendingDeleteTemplate = null"
+      @confirm="handleConfirmDeleteTemplate"
+    />
+
+    <!-- Dedupe Confirm Modal -->
+    <DedupeConfirmModal
+      :open="dedupeModalOpen"
+      :groups="dedupeGroups"
+      :total-remove-count="dedupeTotalRemoveCount"
+      @close="dedupeModalOpen = false"
+      @confirm="handleConfirmDedupe"
+    />
+
+    <!-- Toast Notification (Top-Center) -->
     <Transition
       enter-active-class="transition duration-200 ease-out"
-      enter-from-class="translate-y-2 opacity-0"
+      enter-from-class="-translate-y-2 opacity-0"
       enter-to-class="translate-y-0 opacity-100"
       leave-active-class="transition duration-150 ease-in"
       leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
+      leave-to-class="-translate-y-1 opacity-0"
     >
       <div
         v-if="toast"
-        class="fixed right-5 bottom-5 z-50 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg"
+        class="pointer-events-none fixed top-16 left-1/2 z-50 -translate-x-1/2 rounded-xl border px-4 py-2 text-xs font-medium shadow-lg"
         :class="{
           'border-emerald-200 bg-emerald-50 text-emerald-900': toast.type === 'success',
           'border-rose-200 bg-rose-50 text-rose-900': toast.type === 'error',

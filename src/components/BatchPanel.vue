@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   FolderArchive,
+  HelpCircle,
   ListPlus,
   Loader2,
   ShieldCheck,
@@ -134,11 +135,11 @@ function handleFileChange(event: Event) {
 
       <!-- Sequence Generator Tab -->
       <div v-if="inputTab === 'sequence'" class="space-y-2">
-        <input
+        <textarea
           v-model="sequencePattern"
-          type="text"
-          placeholder="例如 A-{01..05}-{01..10}"
-          class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+          rows="2"
+          placeholder="例如 A-{01..05}-{01..10}（支持多行规则，每行一条）"
+          class="min-h-[42px] max-h-64 w-full resize-y rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs leading-relaxed text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
         />
 
         <div class="flex flex-wrap gap-1">
@@ -153,15 +154,72 @@ function handleFileChange(event: Event) {
           </button>
         </div>
 
-        <p v-if="sequencePreview.error" class="text-[11px] text-rose-600">
-          {{ sequencePreview.error }}
-        </p>
-        <p v-else class="text-[11px] text-slate-500">
-          将生成 <span class="font-semibold text-slate-800">{{ sequencePreview.items.length }}</span> 条
-          <span v-if="sequencePreview.truncated" class="text-amber-600">
-            （已截断，最多 2000 条）
-          </span>
-        </p>
+        <div class="flex items-center justify-between gap-2">
+          <p v-if="sequencePreview.error" class="min-w-0 flex-1 text-[11px] text-rose-600">
+            {{ sequencePreview.error }}
+          </p>
+          <p v-else class="text-[11px] text-slate-500">
+            将生成 <span class="font-semibold text-slate-800">{{ sequencePreview.items.length }}</span> 条
+            <span v-if="sequencePreview.truncated" class="text-amber-600">
+              （最多 2000 条）
+            </span>
+          </p>
+
+          <!-- Hover Tooltip for Sequence Syntax -->
+          <div class="group relative shrink-0">
+            <span
+              class="flex cursor-help items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 transition group-hover:bg-indigo-50"
+            >
+              <HelpCircle class="h-3.5 w-3.5" />
+              <span>语法说明</span>
+            </span>
+
+            <div
+              class="pointer-events-none invisible absolute top-0 left-full z-50 ml-3 w-80 -translate-x-1 rounded-xl border border-slate-700/80 bg-slate-900/95 p-3.5 text-[11px] leading-relaxed text-slate-200 opacity-0 shadow-2xl transition-all duration-150 group-hover:visible group-hover:translate-x-0 group-hover:opacity-100"
+            >
+              <p class="mb-2 text-xs font-semibold text-white">序列规则语法说明</p>
+              <p class="mb-2.5 text-[10px] text-slate-400">
+                固定字符直接写，变化部分用英文大括号 <code class="font-mono text-sky-300">{}</code> 包裹：
+              </p>
+
+              <div class="space-y-2">
+                <div>
+                  <p class="font-medium text-white">1. 数字区间 <code class="font-mono text-sky-300">{起..止}</code></p>
+                  <p class="text-[10px] text-slate-300">示例：<code class="font-mono text-emerald-300">A-{01..05}</code> → A-01, A-02 ... A-05</p>
+                  <p class="text-[10px] text-slate-400">带前导 0 自动按位数补零（如 <code class="font-mono">{001..005}</code>），不带 0 则不补零；支持倒序 <code class="font-mono">{05..01}</code>。</p>
+                </div>
+
+                <div>
+                  <p class="font-medium text-white">2. 带步长递增 <code class="font-mono text-sky-300">{起..止:步长}</code></p>
+                  <p class="text-[10px] text-slate-300">示例：<code class="font-mono text-emerald-300">A-{01..09:2}</code> → A-01, A-03, A-05, A-07, A-09</p>
+                  <p class="text-[10px] text-slate-400">冒号后为递增间隔，适合单号/双号货架编号。</p>
+                </div>
+
+                <div>
+                  <p class="font-medium text-white">3. 字母区间 <code class="font-mono text-sky-300">{A..Z}</code></p>
+                  <p class="text-[10px] text-slate-300">示例：<code class="font-mono text-emerald-300">{A..C}-01</code> → A-01, B-01, C-01</p>
+                  <p class="text-[10px] text-slate-400">支持大小写（<code class="font-mono">{a..c}</code>）、倒序及步长（<code class="font-mono">{A..E:2}</code>）。</p>
+                </div>
+
+                <div>
+                  <p class="font-medium text-white">4. 自定义枚举 <code class="font-mono text-sky-300">{项1,项2,项3}</code></p>
+                  <p class="text-[10px] text-slate-300">示例：<code class="font-mono text-emerald-300">A-01-{左,中,右}</code> → A-01-左, A-01-中, A-01-右</p>
+                  <p class="text-[10px] text-slate-400">使用英文逗号分隔任意固定文字、字母或数字。</p>
+                </div>
+
+                <div class="border-t border-slate-700/80 pt-2">
+                  <p class="font-medium text-white">5. 多段组合 &amp; 多行规则</p>
+                  <p class="text-[10px] text-slate-300">
+                    多段组合：<code class="font-mono text-emerald-300">{A..B}-{01..02}-{01..03}</code> → 自动全排列 12 条
+                  </p>
+                  <p class="text-[10px] text-slate-400">
+                    支持换行同时写多条规则，按行顺序合并生成（单次最多 2000 条）。
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
 
         <div class="grid grid-cols-2 gap-1.5">
           <button
@@ -189,7 +247,7 @@ function handleFileChange(event: Event) {
           v-model="rawText"
           rows="4"
           placeholder="每行一个编码，或使用「扫码内容,显示文字」两列格式（支持直接从 Excel 复制粘贴）"
-          class="w-full resize-none rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+          class="min-h-[84px] max-h-80 w-full resize-y rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
         />
         <div class="grid grid-cols-2 gap-1.5">
           <button

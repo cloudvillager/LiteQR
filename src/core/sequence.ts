@@ -16,11 +16,48 @@ const MAX_SEQUENCE_ITEMS = 2000
  *   "ZONE-{A..C}-{01..04}"
  */
 export function expandSequencePattern(pattern: string, maxItems = MAX_SEQUENCE_ITEMS): SequenceParseResult {
-  const trimmed = pattern.trim()
-  if (!trimmed) {
+  const lines = pattern
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+  if (lines.length === 0) {
     return { items: [], truncated: false, totalMatched: 0, error: '请输入序列规则，例如 A-{01..05}-{01..10}' }
   }
 
+  const allCodes: string[] = []
+  let totalMatched = 0
+
+  for (const line of lines) {
+    const lineResult = expandSinglePatternLine(line, Math.max(0, maxItems - allCodes.length))
+    if (lineResult.error) {
+      return { items: [], truncated: false, totalMatched: 0, error: lineResult.error }
+    }
+    totalMatched += lineResult.totalMatched
+    allCodes.push(...lineResult.codes)
+  }
+
+  const now = Date.now()
+  const items: BatchItem[] = allCodes.map((code, index) => ({
+    id: `seq-${now}-${index}`,
+    code,
+    label: '',
+    verifyStatus: 'idle',
+  }))
+
+  return {
+    items,
+    truncated: totalMatched > maxItems,
+    totalMatched,
+  }
+}
+
+function expandSinglePatternLine(
+  trimmed: string,
+  remainingLimit: number,
+): { codes: string[]; totalMatched: number; error?: string } {
   const tokenRegex = /\{([^{}]+)\}/g
   const parts: Array<string | string[]> = []
   let lastIndex = 0
@@ -34,7 +71,7 @@ export function expandSequencePattern(pattern: string, maxItems = MAX_SEQUENCE_I
     const expr = match[1].trim()
     const expanded = expandToken(expr)
     if (typeof expanded === 'string') {
-      return { items: [], truncated: false, totalMatched: 0, error: expanded }
+      return { codes: [], totalMatched: 0, error: expanded }
     }
     parts.push(expanded)
     lastIndex = tokenRegex.lastIndex
@@ -54,7 +91,7 @@ export function expandSequencePattern(pattern: string, maxItems = MAX_SEQUENCE_I
 
   const results: string[] = []
   const build = (idx: number, prefix: string) => {
-    if (results.length >= maxItems) return
+    if (results.length >= remainingLimit) return
     if (idx >= parts.length) {
       results.push(prefix)
       return
@@ -64,25 +101,18 @@ export function expandSequencePattern(pattern: string, maxItems = MAX_SEQUENCE_I
       build(idx + 1, prefix + part)
     } else {
       for (const value of part) {
-        if (results.length >= maxItems) return
+        if (results.length >= remainingLimit) return
         build(idx + 1, prefix + value)
       }
     }
   }
 
-  build(0, '')
-
-  const now = Date.now()
-  const items: BatchItem[] = results.map((code, index) => ({
-    id: `seq-${now}-${index}`,
-    code,
-    label: '',
-    verifyStatus: 'idle',
-  }))
+  if (remainingLimit > 0) {
+    build(0, '')
+  }
 
   return {
-    items,
-    truncated: totalMatched > maxItems,
+    codes: results,
     totalMatched,
   }
 }

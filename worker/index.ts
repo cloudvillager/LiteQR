@@ -8,6 +8,7 @@ interface StoredCloudTemplates {
   schemaVersion: 1
   templates: unknown[]
   defaultTemplateId: string | null
+  hiddenBuiltinIds?: string[]
   updatedAt: number
 }
 
@@ -260,12 +261,14 @@ async function handleApiRequest(request: Request, env: Env, url: URL): Promise<R
         return jsonResponse({
           templates: [],
           defaultTemplateId: null,
+          hiddenBuiltinIds: [],
           updatedAt: null,
         })
       }
       return jsonResponse({
         templates: stored.templates,
         defaultTemplateId: stored.defaultTemplateId ?? null,
+        hiddenBuiltinIds: Array.isArray(stored.hiddenBuiltinIds) ? stored.hiddenBuiltinIds : [],
         updatedAt: stored.updatedAt ?? null,
       })
     }
@@ -274,6 +277,7 @@ async function handleApiRequest(request: Request, env: Env, url: URL): Promise<R
       const parsed = await readBoundedJson<{
         templates?: unknown
         defaultTemplateId?: unknown
+        hiddenBuiltinIds?: unknown
       }>(request)
       if (!parsed.ok) {
         return jsonResponse({ error: parsed.error }, parsed.status)
@@ -287,6 +291,10 @@ async function handleApiRequest(request: Request, env: Env, url: URL): Promise<R
         return jsonResponse({ error: `模板数量不能超过 ${MAX_TEMPLATES} 个` }, 400)
       }
 
+      const hiddenBuiltinIds = Array.isArray(parsed.data.hiddenBuiltinIds)
+        ? parsed.data.hiddenBuiltinIds.filter((id): id is string => typeof id === 'string')
+        : []
+
       const payload: StoredCloudTemplates = {
         schemaVersion: 1,
         templates: parsed.data.templates,
@@ -294,6 +302,7 @@ async function handleApiRequest(request: Request, env: Env, url: URL): Promise<R
           typeof parsed.data.defaultTemplateId === 'string'
             ? parsed.data.defaultTemplateId
             : null,
+        hiddenBuiltinIds,
         updatedAt: Date.now(),
       }
 

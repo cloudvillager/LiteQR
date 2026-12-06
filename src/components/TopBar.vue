@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   CloudAlert,
-  Download,
   FolderArchive,
   Layers,
   LogOut,
@@ -18,7 +17,6 @@ defineProps<{
   batchCount: number
   activeTemplate?: LabelTemplate
   hasUnsavedChanges: boolean
-  canExport: boolean
   isExportingZip: boolean
   cloudMode: boolean
   syncStatus: SyncStatus
@@ -30,8 +28,6 @@ const emit = defineEmits<{
   (e: 'save-new-template'): void
   (e: 'update-template'): void
   (e: 'reset-template'): void
-  (e: 'export-png'): void
-  (e: 'export-jpg'): void
   (e: 'export-batch-zip'): void
   (e: 'retry-sync'): void
   (e: 'logout'): void
@@ -142,31 +138,9 @@ const emit = defineEmits<{
         <span class="hidden sm:inline">存为模板</span>
       </button>
 
-      <div class="h-5 w-px bg-slate-200" />
-
-      <!-- Primary Export Actions -->
-      <template v-if="mode === 'single'">
-        <button
-          type="button"
-          :disabled="!canExport"
-          class="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-          @click="emit('export-jpg')"
-        >
-          <Download class="h-3.5 w-3.5" />
-          <span>下载 JPG</span>
-        </button>
-        <button
-          type="button"
-          :disabled="!canExport"
-          class="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-          @click="emit('export-png')"
-        >
-          <Download class="h-3.5 w-3.5" />
-          <span>下载 PNG</span>
-        </button>
-      </template>
-
-      <template v-else>
+      <!-- Batch Export Action -->
+      <template v-if="mode === 'batch'">
+        <div class="h-5 w-px bg-slate-200" />
         <button
           type="button"
           :disabled="batchCount === 0 || isExportingZip"

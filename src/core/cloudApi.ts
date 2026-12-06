@@ -10,6 +10,7 @@ export interface AuthStatusResponse {
 export interface CloudTemplatesPayload {
   templates: LabelTemplate[]
   defaultTemplateId: string | null
+  hiddenBuiltinIds: string[]
   updatedAt: number | null
 }
 
@@ -93,6 +94,9 @@ export async function fetchCloudTemplates(): Promise<CloudTemplatesPayload> {
   return {
     templates: Array.isArray(data.templates) ? data.templates : [],
     defaultTemplateId: typeof data.defaultTemplateId === 'string' ? data.defaultTemplateId : null,
+    hiddenBuiltinIds: Array.isArray(data.hiddenBuiltinIds)
+      ? data.hiddenBuiltinIds.filter((id): id is string => typeof id === 'string')
+      : [],
     updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : null,
   }
 }
@@ -100,12 +104,13 @@ export async function fetchCloudTemplates(): Promise<CloudTemplatesPayload> {
 export async function saveCloudTemplates(
   templates: LabelTemplate[],
   defaultTemplateId: string,
+  hiddenBuiltinIds: string[],
 ): Promise<{ updatedAt: number }> {
   const res = await fetch('/api/templates', {
     method: 'PUT',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ templates, defaultTemplateId }),
+    body: JSON.stringify({ templates, defaultTemplateId, hiddenBuiltinIds }),
   })
 
   if (res.status === 401) {

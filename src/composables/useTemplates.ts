@@ -1,10 +1,11 @@
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { BUILTIN_TEMPLATES, createBaseConfig } from '@/data/presets'
 import { AuthExpiredError, fetchCloudTemplates, saveCloudTemplates } from '@/core/cloudApi'
 import type { LabelStyleConfig, LabelTemplate, TemplateExportPayload } from '@/types/template'
 
 const STORAGE_KEY_TEMPLATES = 'liteqr.customTemplates.v1'
 const STORAGE_KEY_DEFAULT_ID = 'liteqr.defaultTemplateId.v1'
+const STORAGE_KEY_HIDDEN_BUILTINS = 'liteqr.hiddenBuiltins.v1'
 
 export type SyncStatus = 'idle' | 'loading' | 'syncing' | 'synced' | 'error'
 
@@ -46,9 +47,21 @@ function loadLocalDefaultTemplateId(): string {
   }
 }
 
+function loadLocalHiddenBuiltinIds(): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_HIDDEN_BUILTINS)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
   const customTemplates = ref<LabelTemplate[]>(loadLocalCustomTemplates())
   const defaultTemplateId = ref<string>(loadLocalDefaultTemplateId())
+  const hiddenBuiltinIds = ref<string[]>(loadLocalHiddenBuiltinIds())
 
   // Cloud sync state
   const cloudSyncEnabled = ref(false)
@@ -59,14 +72,23 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
   let suppressNextCloudPush = false
   let cloudPushTimer: ReturnType<typeof setTimeout> | null = null
 
+  const visibleBuiltinTemplates = computed<LabelTemplate[]>(() =>
+    BUILTIN_TEMPLATES.filter((t) => !hiddenBuiltinIds.value.includes(t.id)),
+  )
+
+  const hiddenBuiltinCount = computed<number>(
+    () => BUILTIN_TEMPLATES.length - visibleBuiltinTemplates.value.length,
+  )
+
   const allTemplates = computed<LabelTemplate[]>(() => [
-    ...BUILTIN_TEMPLATES,
+    ...visibleBuiltinTemplates.value,
     ...customTemplates.value,
   ])
 
   const resolvedDefaultTemplate = computed<LabelTemplate>(() => {
     return (
       allTemplates.value.find((t) => t.id === defaultTemplateId.value) ||
+      allTemplates.value[0] ||
       BUILTIN_TEMPLATES[0]
     )
   })
@@ -89,7 +111,11 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
     syncStatus.value = 'syncing'
     syncError.value = null
     try {
-      const res = await saveCloudTemplates(customTemplates.value, defaultTemplateId.value)
+      const res = await saveCloudTemplates(
+        customTemplates.value,
+        defaultTemplateId.value,
+        hiddenBuiltinIds.value,
+      )
       lastSyncedAt.value = res.updatedAt
       syncStatus.value = 'synced'
       return true
@@ -137,6 +163,19 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
     scheduleCloudPush()
   })
 
+  watch(
+    hiddenBuiltinIds,
+    (ids) => {
+      try {
+        localStorage.setItem(STORAGE_KEY_HIDDEN_BUILTINS, JSON.stringify(ids))
+      } catch {
+        // Ignore storage errors
+      }
+      scheduleCloudPush()
+    },
+    { deep: true },
+  )
+
   async function enableCloudSync(): Promise<{ migratedLocal: number }> {
     cloudSyncEnabled.value = true
     syncStatus.value = 'loading'
@@ -156,14 +195,21 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
 
       suppressNextCloudPush = true
       customTemplates.value = cloudList
+      hiddenBuiltinIds.value = cloud.hiddenBuiltinIds
       if (cloud.defaultTemplateId) {
         defaultTemplateId.value = cloud.defaultTemplateId
       }
+      const available = [
+        ...BUILTIN_TEMPLATES.filter((t) => !hiddenBuiltinIds.value.includes(t.id)),
+        ...cloudList,
+      ]
       const nextDefault =
-        [...BUILTIN_TEMPLATES, ...cloudList].find((t) => t.id === defaultTemplateId.value) ||
+        available.find((t) => t.id === defaultTemplateId.value) ||
+        available[0] ||
         BUILTIN_TEMPLATES[0]
       activeTemplateId.value = nextDefault.id
       currentConfig.value = deepCloneConfig(nextDefault.config)
+      await nextTick()
       suppressNextCloudPush = false
 
       lastSyncedAt.value = cloud.updatedAt
@@ -274,16 +320,38 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
   }
 
   function deleteTemplate(templateId: string): boolean {
-    const idx = customTemplates.value.findIndex((t) => t.id === templateId)
-    if (idx === -1) return false
-    customTemplates.value.splice(idx, 1)
+    // Check custom templates first
+    const customIdx = customTemplates.value.findIndex((t) => t.id === templateId)
+    if (customIdx !== -1) {
+      customTemplates.value.splice(customIdx, 1)
+    } else if (
+      BUILTIN_TEMPLATES.some((t) => t.id === templateId) &&
+      !hiddenBuiltinIds.value.includes(templateId)
+    ) {
+      hiddenBuiltinIds.value = [...hiddenBuiltinIds.value, templateId]
+    } else {
+      return false
+    }
+
+    const remaining = allTemplates.value
     if (defaultTemplateId.value === templateId) {
-      defaultTemplateId.value = BUILTIN_TEMPLATES[0].id
+      defaultTemplateId.value = remaining[0]?.id || BUILTIN_TEMPLATES[0].id
     }
     if (activeTemplateId.value === templateId) {
-      selectTemplate(defaultTemplateId.value)
+      if (remaining[0]) {
+        selectTemplate(remaining[0].id)
+      } else {
+        activeTemplateId.value = ''
+      }
     }
     return true
+  }
+
+  function restoreBuiltinTemplates(): void {
+    hiddenBuiltinIds.value = []
+    if (!activeTemplate.value && BUILTIN_TEMPLATES[0]) {
+      selectTemplate(BUILTIN_TEMPLATES[0].id)
+    }
   }
 
   function setAsDefaultTemplate(templateId: string): void {
@@ -342,7 +410,8 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
 
   return {
     allTemplates,
-    builtinTemplates: BUILTIN_TEMPLATES,
+    builtinTemplates: visibleBuiltinTemplates,
+    hiddenBuiltinCount,
     customTemplates,
     activeTemplateId,
     activeTemplate,
@@ -363,6 +432,7 @@ export function useTemplates(options: { onAuthExpired?: () => void } = {}) {
     renameTemplate,
     duplicateTemplate,
     deleteTemplate,
+    restoreBuiltinTemplates,
     setAsDefaultTemplate,
     exportTemplatesJson,
     importTemplatesJson,
