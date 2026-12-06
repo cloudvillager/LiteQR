@@ -1,0 +1,396 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileSpreadsheet,
+  FolderArchive,
+  ListPlus,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+  XCircle,
+} from 'lucide-vue-next'
+import { expandSequencePattern, parseBatchText } from '@/core/sequence'
+import type { ExportFormat } from '@/core/exporter'
+import type { BatchItem } from '@/types/template'
+
+const props = defineProps<{
+  items: BatchItem[]
+  selectedId: string | null
+  exportFormat: ExportFormat
+  isExporting: boolean
+  exportProgress: { completed: number; total: number }
+  isBatchVerifying: boolean
+  batchVerifyProgress: { completed: number; total: number }
+}>()
+
+const emit = defineEmits<{
+  (e: 'replace-items', items: BatchItem[]): void
+  (e: 'append-items', items: BatchItem[]): void
+  (e: 'select-item', id: string): void
+  (e: 'remove-item', id: string): void
+  (e: 'clear-items'): void
+  (e: 'dedupe-items'): void
+  (e: 'update:exportFormat', format: ExportFormat): void
+  (e: 'start-export'): void
+  (e: 'cancel-export'): void
+  (e: 'start-batch-verify'): void
+}>()
+
+const inputTab = ref<'sequence' | 'text' | 'file'>('sequence')
+const sequencePattern = ref('A-{01..03}-{01..05}')
+const rawText = ref('A-01-01\nA-01-02\nA-01-03\nA-01-04\nA-01-05')
+const fileInputRef = ref<HTMLInputElement | null>(null)
+
+const sequencePreview = computed(() => expandSequencePattern(sequencePattern.value))
+
+const verifyStats = computed(() => {
+  let pass = 0
+  let fail = 0
+  for (const item of props.items) {
+    if (item.verifyStatus === 'pass') pass++
+    else if (item.verifyStatus === 'fail' || item.verifyStatus === 'mismatch') fail++
+  }
+  return { pass, fail }
+})
+
+function insertToken(token: string) {
+  sequencePattern.value += token
+}
+
+function applySequence(mode: 'replace' | 'append') {
+  const res = sequencePreview.value
+  if (res.error || res.items.length === 0) return
+  if (mode === 'replace') emit('replace-items', res.items)
+  else emit('append-items', res.items)
+}
+
+function applyRawText(mode: 'replace' | 'append') {
+  const parsed = parseBatchText(rawText.value)
+  if (parsed.length === 0) return
+  if (mode === 'replace') emit('replace-items', parsed)
+  else emit('append-items', parsed)
+}
+
+function triggerFileImport() {
+  fileInputRef.value?.click()
+}
+
+function handleFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    if (typeof reader.result === 'string') {
+      const parsed = parseBatchText(reader.result)
+      if (parsed.length > 0) {
+        emit('replace-items', parsed)
+      }
+    }
+  }
+  reader.readAsText(file)
+  input.value = ''
+}
+</script>
+
+<template>
+  <div class="flex h-full flex-col">
+    <!-- Input Method Tabs -->
+    <div class="border-b border-slate-100 p-3">
+      <div class="mb-2.5 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px]">
+        <button
+          type="button"
+          class="flex items-center justify-center gap-1 rounded-md py-1.5 font-medium transition"
+          :class="inputTab === 'sequence' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+          @click="inputTab = 'sequence'"
+        >
+          <Sparkles class="h-3 w-3" />
+          <span>规则生成</span>
+        </button>
+        <button
+          type="button"
+          class="flex items-center justify-center gap-1 rounded-md py-1.5 font-medium transition"
+          :class="inputTab === 'text' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+          @click="inputTab = 'text'"
+        >
+          <ListPlus class="h-3 w-3" />
+          <span>文本粘贴</span>
+        </button>
+        <button
+          type="button"
+          class="flex items-center justify-center gap-1 rounded-md py-1.5 font-medium transition"
+          :class="inputTab === 'file' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'"
+          @click="inputTab = 'file'"
+        >
+          <FileSpreadsheet class="h-3 w-3" />
+          <span>导入文件</span>
+        </button>
+      </div>
+
+      <!-- Sequence Generator Tab -->
+      <div v-if="inputTab === 'sequence'" class="space-y-2">
+        <input
+          v-model="sequencePattern"
+          type="text"
+          placeholder="例如 A-{01..05}-{01..10}"
+          class="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+        />
+
+        <div class="flex flex-wrap gap-1">
+          <button
+            v-for="snippet in ['{01..10}', '{A..C}', '{01..20:2}', '{左,中,右}']"
+            :key="snippet"
+            type="button"
+            class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700"
+            @click="insertToken(snippet)"
+          >
+            + {{ snippet }}
+          </button>
+        </div>
+
+        <p v-if="sequencePreview.error" class="text-[11px] text-rose-600">
+          {{ sequencePreview.error }}
+        </p>
+        <p v-else class="text-[11px] text-slate-500">
+          将生成 <span class="font-semibold text-slate-800">{{ sequencePreview.items.length }}</span> 条
+          <span v-if="sequencePreview.truncated" class="text-amber-600">
+            （已截断，最多 2000 条）
+          </span>
+        </p>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            :disabled="!!sequencePreview.error || sequencePreview.items.length === 0"
+            class="rounded-lg bg-slate-900 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800 disabled:opacity-40"
+            @click="applySequence('replace')"
+          >
+            替换列表
+          </button>
+          <button
+            type="button"
+            :disabled="!!sequencePreview.error || sequencePreview.items.length === 0"
+            class="rounded-lg border border-slate-200 bg-white py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-40"
+            @click="applySequence('append')"
+          >
+            追加到列表
+          </button>
+        </div>
+      </div>
+
+      <!-- Raw Text Paste Tab -->
+      <div v-else-if="inputTab === 'text'" class="space-y-2">
+        <textarea
+          v-model="rawText"
+          rows="4"
+          placeholder="每行一个编码，或使用「扫码内容,显示文字」两列格式（支持直接从 Excel 复制粘贴）"
+          class="w-full resize-none rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+        />
+        <div class="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            class="rounded-lg bg-slate-900 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800"
+            @click="applyRawText('replace')"
+          >
+            替换列表
+          </button>
+          <button
+            type="button"
+            class="rounded-lg border border-slate-200 bg-white py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+            @click="applyRawText('append')"
+          >
+            追加到列表
+          </button>
+        </div>
+      </div>
+
+      <!-- File Import Tab -->
+      <div v-else class="space-y-2">
+        <button
+          type="button"
+          class="flex w-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3 py-5 text-center transition hover:border-indigo-400 hover:bg-indigo-50/30"
+          @click="triggerFileImport"
+        >
+          <Upload class="mb-1.5 h-5 w-5 text-slate-400" />
+          <span class="text-xs font-medium text-slate-700">点击选择 CSV / TXT 文件</span>
+          <span class="mt-0.5 text-[10px] text-slate-400">支持单列编码或「扫码值,显示文字」两列</span>
+        </button>
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept=".csv,.txt,text/plain,text/csv"
+          class="hidden"
+          @change="handleFileChange"
+        />
+      </div>
+    </div>
+
+    <!-- Batch List Header & Actions -->
+    <div class="flex items-center justify-between border-b border-slate-100 bg-slate-50/60 px-3 py-2">
+      <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+        <span>待生成 ({{ items.length }})</span>
+        <span v-if="verifyStats.pass > 0" class="text-emerald-600">✅{{ verifyStats.pass }}</span>
+        <span v-if="verifyStats.fail > 0" class="text-rose-600">⚠️{{ verifyStats.fail }}</span>
+      </div>
+      <div class="flex items-center gap-1">
+        <button
+          type="button"
+          title="批量扫码校验全部条目"
+          :disabled="items.length === 0 || isBatchVerifying"
+          class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 transition hover:bg-indigo-50 disabled:opacity-40"
+          @click="emit('start-batch-verify')"
+        >
+          <Loader2 v-if="isBatchVerifying" class="h-3 w-3 animate-spin" />
+          <ShieldCheck v-else class="h-3 w-3" />
+          <span>{{ isBatchVerifying ? `${batchVerifyProgress.completed}/${batchVerifyProgress.total}` : '批量校验' }}</span>
+        </button>
+        <button
+          type="button"
+          :disabled="items.length < 2"
+          class="rounded px-1.5 py-0.5 text-[11px] text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 disabled:opacity-40"
+          @click="emit('dedupe-items')"
+        >
+          去重
+        </button>
+        <button
+          type="button"
+          :disabled="items.length === 0"
+          class="rounded px-1.5 py-0.5 text-[11px] text-rose-500 transition hover:bg-rose-50 disabled:opacity-40"
+          @click="emit('clear-items')"
+        >
+          清空
+        </button>
+      </div>
+    </div>
+
+    <!-- Scrollable Batch Items -->
+    <div class="flex-1 overflow-y-auto p-2">
+      <div
+        v-if="items.length === 0"
+        class="py-10 text-center text-xs text-slate-400"
+      >
+        暂无待生成编码
+      </div>
+
+      <div v-else class="space-y-1">
+        <div
+          v-for="(item, index) in items"
+          :key="item.id"
+          class="group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 transition"
+          :class="
+            item.id === selectedId
+              ? 'border-indigo-400 bg-indigo-50/50 text-indigo-950'
+              : 'border-transparent hover:bg-slate-50'
+          "
+          @click="emit('select-item', item.id)"
+        >
+          <div class="flex min-w-0 items-center gap-2">
+            <span class="w-5 shrink-0 font-mono text-[10px] text-slate-400">{{ index + 1 }}</span>
+            <div class="min-w-0">
+              <p class="truncate font-mono text-xs font-medium text-slate-800">
+                {{ item.code }}
+              </p>
+              <p v-if="item.label && item.label !== item.code" class="truncate text-[10px] text-slate-400">
+                显示: {{ item.label }}
+              </p>
+            </div>
+          </div>
+
+          <div class="flex shrink-0 items-center gap-1">
+            <Loader2
+              v-if="item.verifyStatus === 'checking'"
+              class="h-3.5 w-3.5 animate-spin text-indigo-500"
+            />
+            <CheckCircle2
+              v-else-if="item.verifyStatus === 'pass'"
+              class="h-3.5 w-3.5 text-emerald-500"
+              title="扫码校验通过"
+            />
+            <AlertTriangle
+              v-else-if="item.verifyStatus === 'mismatch'"
+              class="h-3.5 w-3.5 text-amber-500"
+              :title="item.verifyError || '内容不一致'"
+            />
+            <XCircle
+              v-else-if="item.verifyStatus === 'fail'"
+              class="h-3.5 w-3.5 text-rose-500"
+              :title="item.verifyError || '无法识别'"
+            />
+
+            <button
+              type="button"
+              title="删除此条"
+              class="rounded p-0.5 text-slate-300 opacity-0 transition group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-500"
+              @click.stop="emit('remove-item', item.id)"
+            >
+              <Trash2 class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Export Controls -->
+    <div class="space-y-2 border-t border-slate-200 bg-white p-3">
+      <div class="flex items-center justify-between">
+        <span class="text-[11px] font-medium text-slate-600">打包格式</span>
+        <div class="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px]">
+          <button
+            type="button"
+            class="rounded px-2.5 py-0.5 font-medium transition"
+            :class="exportFormat === 'png' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'"
+            @click="emit('update:exportFormat', 'png')"
+          >
+            PNG
+          </button>
+          <button
+            type="button"
+            class="rounded px-2.5 py-0.5 font-medium transition"
+            :class="exportFormat === 'jpg' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'"
+            @click="emit('update:exportFormat', 'jpg')"
+          >
+            JPG
+          </button>
+        </div>
+      </div>
+
+      <div v-if="isExporting" class="space-y-1.5">
+        <div class="flex items-center justify-between text-[11px] text-slate-600">
+          <span>正在生成 {{ exportProgress.completed }} / {{ exportProgress.total }}</span>
+          <button
+            type="button"
+            class="flex items-center gap-0.5 text-rose-600 hover:text-rose-700"
+            @click="emit('cancel-export')"
+          >
+            <X class="h-3 w-3" />
+            <span>取消</span>
+          </button>
+        </div>
+        <div class="h-1.5 overflow-hidden rounded-full bg-slate-100">
+          <div
+            class="h-full bg-indigo-600 transition-all duration-150"
+            :style="{
+              width: `${exportProgress.total ? Math.round((exportProgress.completed / exportProgress.total) * 100) : 0}%`,
+            }"
+          />
+        </div>
+      </div>
+
+      <button
+        v-else
+        type="button"
+        :disabled="items.length === 0"
+        class="flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+        @click="emit('start-export')"
+      >
+        <FolderArchive class="h-3.5 w-3.5" />
+        <span>打包下载 ZIP ({{ items.length }} 张 {{ exportFormat.toUpperCase() }})</span>
+      </button>
+    </div>
+  </div>
+</template>

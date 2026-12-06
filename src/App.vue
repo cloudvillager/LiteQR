@@ -1,0 +1,615 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { Bookmark, Layers } from 'lucide-vue-next'
+import TopBar from '@/components/TopBar.vue'
+import TemplateSidebar from '@/components/TemplateSidebar.vue'
+import PreviewCanvas from '@/components/PreviewCanvas.vue'
+import PropertiesPanel from '@/components/PropertiesPanel.vue'
+import BatchPanel from '@/components/BatchPanel.vue'
+import SaveTemplateModal from '@/components/SaveTemplateModal.vue'
+import { useTemplates } from '@/composables/useTemplates'
+import { renderLabelSvg } from '@/core/svgRenderer'
+import { verifyLabelSvg } from '@/core/verifier'
+import {
+  copyPngToClipboard,
+  downloadJpg,
+  downloadPng,
+  exportBatchZip,
+  triggerBlobDownload,
+  type ExportFormat,
+} from '@/core/exporter'
+import { expandSequencePattern } from '@/core/sequence'
+import type { BatchItem, VerifyResult } from '@/types/template'
+
+const {
+  builtinTemplates,
+  customTemplates,
+  activeTemplateId,
+  activeTemplate,
+  defaultTemplateId,
+  currentConfig,
+  hasUnsavedChanges,
+  selectTemplate,
+  resetToActiveTemplate,
+  saveAsNewTemplate,
+  updateActiveCustomTemplate,
+  renameTemplate,
+  duplicateTemplate,
+  deleteTemplate,
+  setAsDefaultTemplate,
+  exportTemplatesJson,
+  importTemplatesJson,
+} = useTemplates()
+
+// Mode & Sidebar tabs
+const mode = ref<'single' | 'batch'>('single')
+const batchLeftTab = ref<'batch' | 'templates'>('batch')
+
+// Single mode state
+const singleCode = ref('A-01-05')
+const useSeparateLabel = ref(false)
+const singleDisplayText = ref('')
+
+// Batch mode state (pre-populated with a clean example sequence matching A-01-05 style)
+const initialBatch = expandSequencePattern('A-01-{01..05}').items
+const batchItems = ref<BatchItem[]>(initialBatch)
+const selectedBatchId = ref<string | null>(initialBatch[0]?.id ?? null)
+const batchExportFormat = ref<ExportFormat>('png')
+const isExportingZip = ref(false)
+const exportProgress = ref({ completed: 0, total: 0 })
+let exportAbortController: AbortController | null = null
+
+// Batch verification state
+const isBatchVerifying = ref(false)
+const batchVerifyProgress = ref({ completed: 0, total: 0 })
+
+// Single / active item live verification
+const autoVerify = ref(true)
+const isVerifying = ref(false)
+const verifyResult = ref<VerifyResult | null>(null)
+let verifyTimer: ReturnType<typeof setTimeout> | null = null
+let verifyRunSeq = 0
+
+// Modal & feedback toast
+const saveModalOpen = ref(false)
+const copiedFeedback = ref(false)
+const toast = ref<{ message: string; type: 'success' | 'error' | 'info' } | null>(null)
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+function showToast(message: string, type: 'success' | 'error' | 'info' = 'success') {
+  toast.value = { message, type }
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    toast.value = null
+  }, 3200)
+}
+
+const activeBatchItem = computed<BatchItem | undefined>(() => {
+  if (!batchItems.value.length) return undefined
+  return batchItems.value.find((i) => i.id === selectedBatchId.value) || batchItems.value[0]
+})
+
+const effectiveCode = computed(() => {
+  if (mode.value === 'batch') {
+    return activeBatchItem.value?.code || ''
+  }
+  return singleCode.value
+})
+
+const effectiveDisplayText = computed(() => {
+  if (mode.value === 'batch') {
+    const item = activeBatchItem.value
+    if (!item) return ''
+    return item.label || item.code
+  }
+  if (useSeparateLabel.value && singleDisplayText.value.trim()) {
+    return singleDisplayText.value
+  }
+  return singleCode.value
+})
+
+const renderResult = computed(() =>
+  renderLabelSvg(effectiveCode.value, effectiveDisplayText.value, currentConfig.value),
+)
+
+// Switch left tab naturally when switching top-level mode
+watch(mode, (newMode) => {
+  if (newMode === 'batch') {
+    batchLeftTab.value = 'batch'
+    if (!selectedBatchId.value && batchItems.value.length > 0) {
+      selectedBatchId.value = batchItems.value[0].id
+    }
+  }
+})
+
+// Reset batch verify badges when style changes
+watch(
+  currentConfig,
+  () => {
+    if (batchItems.value.some((i) => i.verifyStatus && i.verifyStatus !== 'idle')) {
+      batchItems.value.forEach((item) => {
+        item.verifyStatus = 'idle'
+        item.verifyError = undefined
+      })
+    }
+  },
+  { deep: true },
+)
+
+async function runVerification() {
+  const res = renderResult.value
+  const code = effectiveCode.value.trim()
+  if (!res.svg || res.error || !code) {
+    verifyResult.value = null
+    isVerifying.value = false
+    return
+  }
+
+  const runId = ++verifyRunSeq
+  isVerifying.value = true
+
+  const result = await verifyLabelSvg(
+    res.svg,
+    res.width,
+    res.height,
+    code,
+    currentConfig.value.codeType,
+    currentConfig.value.barcodeFormat,
+  )
+
+  if (runId !== verifyRunSeq) return
+  verifyResult.value = result
+  isVerifying.value = false
+
+  if (mode.value === 'batch' && activeBatchItem.value) {
+    activeBatchItem.value.verifyStatus = result.status
+    activeBatchItem.value.verifiedText = result.decodedText
+    activeBatchItem.value.verifyError = result.status === 'pass' ? undefined : result.message
+  }
+}
+
+watch(
+  [renderResult, autoVerify],
+  () => {
+    if (verifyTimer) clearTimeout(verifyTimer)
+    if (!autoVerify.value) {
+      verifyResult.value = null
+      isVerifying.value = false
+      return
+    }
+    if (!renderResult.value.svg || renderResult.value.error) {
+      verifyResult.value = null
+      isVerifying.value = false
+      return
+    }
+    verifyTimer = setTimeout(() => {
+      void runVerification()
+    }, 280)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (verifyTimer) clearTimeout(verifyTimer)
+  if (toastTimer) clearTimeout(toastTimer)
+  exportAbortController?.abort()
+})
+
+// Template handlers
+function handleSelectTemplate(id: string) {
+  const tpl = selectTemplate(id)
+  if (tpl) {
+    showToast(`已切换模板「${tpl.name}」`, 'info')
+  }
+}
+
+function handleConfirmSaveTemplate(payload: {
+  name: string
+  description: string
+  setAsDefault: boolean
+}) {
+  const saved = saveAsNewTemplate(payload.name, effectiveCode.value || 'A-01-05', payload.description)
+  if (payload.setAsDefault) {
+    setAsDefaultTemplate(saved.id)
+  }
+  saveModalOpen.value = false
+  showToast(`模板「${saved.name}」已保存`)
+}
+
+function handleUpdateActiveTemplate() {
+  if (updateActiveCustomTemplate(effectiveCode.value || 'A-01-05')) {
+    showToast(`模板「${activeTemplate.value?.name}」已更新`)
+  }
+}
+
+function handleResetTemplate() {
+  resetToActiveTemplate()
+  showToast('已还原为当前模板默认参数', 'info')
+}
+
+function handleDuplicateTemplate(id: string) {
+  const copy = duplicateTemplate(id)
+  if (copy) {
+    showToast(`已复制为「${copy.name}」`)
+  }
+}
+
+function handleRenameTemplate(id: string, newName: string) {
+  if (renameTemplate(id, newName)) {
+    showToast(`已重命名为「${newName}」`)
+  }
+}
+
+function handleDeleteTemplate(id: string) {
+  if (deleteTemplate(id)) {
+    showToast('模板已删除', 'info')
+  }
+}
+
+function handleSetDefaultTemplate(id: string) {
+  setAsDefaultTemplate(id)
+  showToast('已设为启动默认模板')
+}
+
+function handleExportTemplatesJson() {
+  const onlyCustom = customTemplates.value.length > 0
+  const json = exportTemplatesJson(onlyCustom)
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' })
+  const stamp = new Date().toISOString().slice(0, 10)
+  triggerBlobDownload(blob, `LiteQR_templates_${stamp}.json`)
+  showToast(onlyCustom ? `已导出 ${customTemplates.value.length} 个自定义模板` : '已导出全部内置模板')
+}
+
+function handleImportTemplatesJson(fileText: string) {
+  const res = importTemplatesJson(fileText)
+  if (res.error) {
+    showToast(res.error, 'error')
+  } else {
+    showToast(`成功导入 ${res.importedCount} 个模板`)
+  }
+}
+
+// Single Export handlers
+async function handleExportPng() {
+  const res = renderResult.value
+  if (!res.svg || res.error) return
+  try {
+    await downloadPng(
+      res.svg,
+      res.width,
+      res.height,
+      currentConfig.value.exportScale,
+      effectiveDisplayText.value || effectiveCode.value || 'liteqr',
+    )
+    showToast(`已下载 PNG (${currentConfig.value.exportScale}x)`)
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'PNG 导出失败', 'error')
+  }
+}
+
+async function handleExportJpg() {
+  const res = renderResult.value
+  if (!res.svg || res.error) return
+  try {
+    const jpgBg = currentConfig.value.transparentBg ? '#ffffff' : currentConfig.value.bgColor
+    await downloadJpg(
+      res.svg,
+      res.width,
+      res.height,
+      currentConfig.value.exportScale,
+      effectiveDisplayText.value || effectiveCode.value || 'liteqr',
+      jpgBg,
+    )
+    showToast(`已下载 JPG (${currentConfig.value.exportScale}x)`)
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'JPG 导出失败', 'error')
+  }
+}
+
+async function handleCopyPng() {
+  const res = renderResult.value
+  if (!res.svg || res.error) return
+  try {
+    await copyPngToClipboard(res.svg, res.width, res.height, currentConfig.value.exportScale)
+    copiedFeedback.value = true
+    showToast('已复制高清 PNG 到剪贴板')
+    setTimeout(() => {
+      copiedFeedback.value = false
+    }, 1800)
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : '复制失败', 'error')
+  }
+}
+
+// Batch handlers
+function handleReplaceBatchItems(items: BatchItem[]) {
+  batchItems.value = items
+  selectedBatchId.value = items[0]?.id ?? null
+  showToast(`已生成 ${items.length} 条编码`)
+}
+
+function handleAppendBatchItems(items: BatchItem[]) {
+  batchItems.value = [...batchItems.value, ...items]
+  if (!selectedBatchId.value && batchItems.value.length > 0) {
+    selectedBatchId.value = batchItems.value[0].id
+  }
+  showToast(`已追加 ${items.length} 条编码`)
+}
+
+function handleRemoveBatchItem(id: string) {
+  const idx = batchItems.value.findIndex((i) => i.id === id)
+  if (idx === -1) return
+  batchItems.value.splice(idx, 1)
+  if (selectedBatchId.value === id) {
+    selectedBatchId.value = batchItems.value[idx]?.id ?? batchItems.value[idx - 1]?.id ?? null
+  }
+}
+
+function handleDedupeBatchItems() {
+  const seen = new Set<string>()
+  const before = batchItems.value.length
+  batchItems.value = batchItems.value.filter((item) => {
+    const key = `${item.code}\0${item.label}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  const removed = before - batchItems.value.length
+  showToast(removed > 0 ? `已去除 ${removed} 条重复编码` : '列表中没有重复项', 'info')
+}
+
+function handleClearBatchItems() {
+  batchItems.value = []
+  selectedBatchId.value = null
+  showToast('已清空批量列表', 'info')
+}
+
+async function handleBatchVerify() {
+  if (isBatchVerifying.value || batchItems.value.length === 0) return
+  isBatchVerifying.value = true
+  const total = batchItems.value.length
+  batchVerifyProgress.value = { completed: 0, total }
+
+  let passCount = 0
+  let failCount = 0
+
+  for (let i = 0; i < batchItems.value.length; i++) {
+    const item = batchItems.value[i]
+    item.verifyStatus = 'checking'
+
+    const rendered = renderLabelSvg(item.code, item.label || item.code, currentConfig.value)
+    if (rendered.error || !rendered.svg) {
+      item.verifyStatus = 'fail'
+      item.verifyError = rendered.error || '渲染失败'
+      failCount++
+    } else {
+      const result = await verifyLabelSvg(
+        rendered.svg,
+        rendered.width,
+        rendered.height,
+        item.code,
+        currentConfig.value.codeType,
+        currentConfig.value.barcodeFormat,
+      )
+      item.verifyStatus = result.status
+      item.verifiedText = result.decodedText
+      item.verifyError = result.status === 'pass' ? undefined : result.message
+      if (result.status === 'pass') passCount++
+      else failCount++
+    }
+
+    batchVerifyProgress.value = { completed: i + 1, total }
+    if (i % 4 === 3) {
+      await new Promise((r) => setTimeout(r, 0))
+    }
+  }
+
+  isBatchVerifying.value = false
+  if (failCount === 0) {
+    showToast(`批量校验完成：全部 ${passCount} 条可准确识别`)
+  } else {
+    showToast(`批量校验完成：通过 ${passCount} 条，异常 ${failCount} 条`, 'error')
+  }
+}
+
+async function handleStartBatchExport() {
+  if (isExportingZip.value || batchItems.value.length === 0) return
+  isExportingZip.value = true
+  exportProgress.value = { completed: 0, total: batchItems.value.length }
+  exportAbortController = new AbortController()
+
+  try {
+    const summary = await exportBatchZip({
+      items: batchItems.value,
+      config: currentConfig.value,
+      format: batchExportFormat.value,
+      scale: currentConfig.value.exportScale,
+      signal: exportAbortController.signal,
+      onProgress: (completed, total) => {
+        exportProgress.value = { completed, total }
+      },
+    })
+
+    if (summary.failedItems.length > 0) {
+      showToast(
+        `已导出 ${summary.exportedCount} 张，跳过 ${summary.failedItems.length} 条无效编码`,
+        'info',
+      )
+    } else {
+      showToast(`批量导出完成：共 ${summary.exportedCount} 张已打包为 ZIP`)
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : '批量导出失败', 'error')
+  } finally {
+    isExportingZip.value = false
+    exportAbortController = null
+  }
+}
+
+function handleCancelBatchExport() {
+  exportAbortController?.abort()
+}
+</script>
+
+<template>
+  <div class="flex h-screen flex-col overflow-hidden bg-slate-50">
+    <!-- Top Toolbar -->
+    <TopBar
+      v-model:mode="mode"
+      :batch-count="batchItems.length"
+      :active-template="activeTemplate"
+      :has-unsaved-changes="hasUnsavedChanges"
+      :can-export="Boolean(renderResult.svg && !renderResult.error)"
+      :is-exporting-zip="isExportingZip"
+      @save-new-template="saveModalOpen = true"
+      @update-template="handleUpdateActiveTemplate"
+      @reset-template="handleResetTemplate"
+      @export-png="handleExportPng"
+      @export-jpg="handleExportJpg"
+      @export-batch-zip="handleStartBatchExport"
+    />
+
+    <!-- Main 3-column Workspace -->
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <!-- Left Panel: Templates (single mode) OR Batch / Templates switcher (batch mode) -->
+      <aside class="flex h-full w-72 shrink-0 flex-col border-r border-slate-200 bg-white">
+        <div
+          v-if="mode === 'batch'"
+          class="grid grid-cols-2 border-b border-slate-200 bg-slate-50/70 p-1.5"
+        >
+          <button
+            type="button"
+            class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition"
+            :class="
+              batchLeftTab === 'batch'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-500 hover:text-slate-800'
+            "
+            @click="batchLeftTab = 'batch'"
+          >
+            <Layers class="h-3.5 w-3.5" />
+            <span>批量列表</span>
+          </button>
+          <button
+            type="button"
+            class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition"
+            :class="
+              batchLeftTab === 'templates'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-500 hover:text-slate-800'
+            "
+            @click="batchLeftTab = 'templates'"
+          >
+            <Bookmark class="h-3.5 w-3.5" />
+            <span>模板库</span>
+          </button>
+        </div>
+
+        <div
+          v-else
+          class="flex items-center gap-1.5 border-b border-slate-100 px-3.5 py-2.5 text-xs font-semibold text-slate-700"
+        >
+          <Bookmark class="h-3.5 w-3.5 text-indigo-600" />
+          <span>模板库</span>
+        </div>
+
+        <div class="min-h-0 flex-1">
+          <BatchPanel
+            v-if="mode === 'batch' && batchLeftTab === 'batch'"
+            v-model:export-format="batchExportFormat"
+            :items="batchItems"
+            :selected-id="selectedBatchId"
+            :is-exporting="isExportingZip"
+            :export-progress="exportProgress"
+            :is-batch-verifying="isBatchVerifying"
+            :batch-verify-progress="batchVerifyProgress"
+            @replace-items="handleReplaceBatchItems"
+            @append-items="handleAppendBatchItems"
+            @select-item="selectedBatchId = $event"
+            @remove-item="handleRemoveBatchItem"
+            @clear-items="handleClearBatchItems"
+            @dedupe-items="handleDedupeBatchItems"
+            @start-export="handleStartBatchExport"
+            @cancel-export="handleCancelBatchExport"
+            @start-batch-verify="handleBatchVerify"
+          />
+
+          <TemplateSidebar
+            v-else
+            :builtin-templates="builtinTemplates"
+            :custom-templates="customTemplates"
+            :active-template-id="activeTemplateId"
+            :default-template-id="defaultTemplateId"
+            @select="handleSelectTemplate"
+            @save-new="saveModalOpen = true"
+            @duplicate="handleDuplicateTemplate"
+            @rename="handleRenameTemplate"
+            @delete="handleDeleteTemplate"
+            @set-default="handleSetDefaultTemplate"
+            @export-json="handleExportTemplatesJson"
+            @import-json="handleImportTemplatesJson"
+          />
+        </div>
+      </aside>
+
+      <!-- Center Live Preview Stage -->
+      <PreviewCanvas
+        v-model:auto-verify="autoVerify"
+        :mode="mode"
+        :render-result="renderResult"
+        :config="currentConfig"
+        :current-code="effectiveCode"
+        :current-display-text="effectiveDisplayText"
+        :is-verifying="isVerifying"
+        :verify-result="verifyResult"
+        :batch-items="batchItems"
+        :selected-batch-id="selectedBatchId"
+        :copied-feedback="copiedFeedback"
+        @manual-verify="runVerification"
+        @copy-png="handleCopyPng"
+        @download-png="handleExportPng"
+        @download-jpg="handleExportJpg"
+        @select-batch-item="selectedBatchId = $event"
+      />
+
+      <!-- Right Properties Inspector -->
+      <PropertiesPanel
+        v-model:single-code="singleCode"
+        v-model:use-separate-label="useSeparateLabel"
+        v-model:single-display-text="singleDisplayText"
+        :mode="mode"
+        :config="currentConfig"
+      />
+    </div>
+
+    <!-- Save Template Modal -->
+    <SaveTemplateModal
+      :open="saveModalOpen"
+      :suggested-name="activeTemplate ? `${activeTemplate.name} - 自定义` : ''"
+      @close="saveModalOpen = false"
+      @confirm="handleConfirmSaveTemplate"
+    />
+
+    <!-- Toast Notification -->
+    <Transition
+      enter-active-class="transition duration-200 ease-out"
+      enter-from-class="translate-y-2 opacity-0"
+      enter-to-class="translate-y-0 opacity-100"
+      leave-active-class="transition duration-150 ease-in"
+      leave-from-class="opacity-100"
+      leave-to-class="opacity-0"
+    >
+      <div
+        v-if="toast"
+        class="fixed right-5 bottom-5 z-50 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg"
+        :class="{
+          'border-emerald-200 bg-emerald-50 text-emerald-900': toast.type === 'success',
+          'border-rose-200 bg-rose-50 text-rose-900': toast.type === 'error',
+          'border-slate-200 bg-slate-900 text-white': toast.type === 'info',
+        }"
+      >
+        {{ toast.message }}
+      </div>
+    </Transition>
+  </div>
+</template>
