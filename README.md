@@ -6,7 +6,20 @@
 
 ---
 
-## ✨ 核心特性
+## 界面预览
+
+### 单张生成与可视化排版
+![单张生成与可视化排版](./docs/screenshots/single-editor.png)
+
+### 批量生成与导出
+![批量生成与导出](./docs/screenshots/batch-editor.png)
+
+### 访问密码登录页
+![访问密码登录页](./docs/screenshots/login.png)
+
+---
+
+## 核心特性
 
 - **双码矢量渲染**：底层采用原生 SVG 矢量渲染，支持 **二维码（QR Code）** 与 **条形码（Code 128 / Code 39 / EAN-13 / EAN-8 / UPC-A / ITF-14）**，导出 1x–4x 高清 PNG / JPG 依然锐利清晰。
 - **所见即所得精细排版**：
@@ -31,7 +44,7 @@
 
 ---
 
-## 🧩 批量规则生成语法速查
+## 批量规则生成语法速查
 
 固定字符直接写，变化部分用英文大括号 `{}` 包裹，支持任意多段组合与换行多条规则（单次最多 2000 条）：
 
@@ -45,7 +58,7 @@
 
 ---
 
-## 🚀 本地开发运行
+## 本地开发运行
 
 需要 **Node.js 20+**。
 
@@ -92,7 +105,7 @@ npm run deploy      # 构建并部署到 Cloudflare Workers
 
 ---
 
-## ☁️ 部署到 Cloudflare Workers（推荐）
+## 部署到 Cloudflare Workers（推荐）
 
 [`wrangler.jsonc`](./wrangler.jsonc) 已启用 Cloudflare **自动资源配置（Automatic Provisioning）**，**不需要**在配置文件里手动填写或暴露你的个人 KV ID。部署时 Cloudflare 会自动为你创建并关联 `TEMPLATES_KV`，后续更新也会持续保持绑定。
 
@@ -129,7 +142,7 @@ npm run deploy      # 构建并部署到 Cloudflare Workers
 
 ---
 
-## 📦 纯静态托管（可选，免登录本地模式）
+## 纯静态托管（可选，免登录本地模式）
 
 如果你不想使用 Cloudflare，只想将前端部署到自有服务器（如 Nginx）：
 
@@ -153,10 +166,11 @@ server {
 
 ---
 
-## 📁 项目结构
+## 项目结构
 
 ```text
 LiteQR/
+├── docs/screenshots/           # README 界面预览截图
 ├── worker/
 │   └── index.ts                # Cloudflare Worker（密码登录、限流、KV 模板 API、安全响应头）
 ├── src/
@@ -180,7 +194,7 @@ LiteQR/
 
 ---
 
-## 🛠️ 技术栈
+## 技术栈
 
 - **前端**：[Vue 3](https://vuejs.org/) · [Vite](https://vite.dev/) · [TypeScript](https://www.typescriptlang.org/) · [Tailwind CSS v4](https://tailwindcss.com/) · [Lucide Icons](https://lucide.dev/)
 - **后端与托管**：[Cloudflare Workers](https://developers.cloudflare.com/workers/) · Workers Static Assets · Cloudflare KV
@@ -188,6 +202,6 @@ LiteQR/
 
 ---
 
-## 📄 开源协议
+## 开源协议
 
 本项目基于 [MIT License](./LICENSE) 开源。
